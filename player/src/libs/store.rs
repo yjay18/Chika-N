@@ -20,6 +20,7 @@ pub enum StoreItem {
     HtmlNode(HtmlNode),
     HtmlNodeList(Vec<HtmlNode>),
     HtmlElementList(HtmlElementList),
+    WebView(crate::host::WebView),
     JsContext(Box<Context>),
     Encoded(Vec<u8>),
     Canvas(Box<DrawTarget>),

@@ -3,6 +3,24 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// Register once before opening sources. The table is copied; callbacks and context must
+// remain valid for the process lifetime and support concurrent calls on player threads.
+// Input strings are borrowed UTF-8 for the call. Return malloc-owned UTF-8 or NULL on
+// failure. The player copies and frees it. Successful void commands return an empty string.
+// solve_challenge returns site cookies as "name=value; name2=value2".
+// webview_command receives a unique handle and JSON arguments:
+// create/destroy/wait/cookies: null
+// load: {url,method,headers:[[name,value]],body:[byte] or null}
+// html: {html,url}; eval: {script,async}; script: {script,end,main}
+// deleteCookie: {name,value,domain}, or null to delete all.
+// cookies returns a JSON array; eval returns the result as plain text.
+typedef struct ChikaHost {
+    void *context;
+    char *(*solve_challenge)(void *context, const char *url, const char *user_agent);
+    char *(*webview_command)(void *context, uint64_t handle, const char *command, const char *json);
+} ChikaHost;
+void chika_set_host(const ChikaHost *host);
+
 typedef struct ChikaSource ChikaSource;
 // Strings are UTF-8. Free returned strings and errors with chika_string_free.
 // Failure returns NULL and sets *error when error is supplied.

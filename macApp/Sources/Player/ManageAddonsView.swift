@@ -37,8 +37,19 @@ struct ManageAddonsView: View {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if loading { ProgressView().controlSize(.small) }
                     ForEach(addons.listURLs, id: \.self) { url in
-                        KickerText(lists[url]?.name ?? url.absoluteString, color: Chika.ochre)
-                            .padding(.top, 8)
+                        HStack {
+                            KickerText(lists[url]?.name ?? url.absoluteString, color: Chika.ochre)
+                            Spacer()
+                            Button {
+                                addons.removeList(url)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Remove this source list")
+                            .accessibilityLabel("Remove this source list")
+                        }
+                        .padding(.top, 8)
                         if let error = errors[url] { BrowseError(message: error) }
                         ForEach((lists[url]?.sources ?? []).filter(matches)) { entry in
                             row(entry, list: url, available: true)
@@ -48,6 +59,13 @@ struct ManageAddonsView: View {
                             !(lists[url]?.sources.contains { $0.id == addon.id } ?? false)
                         }) { addon in
                             row(addon.entry, list: url, available: false)
+                        }
+                    }
+                    let unlisted = addons.installed.filter { !addons.listURLs.contains($0.listURL) && matches($0.entry) }
+                    if !unlisted.isEmpty {
+                        KickerText("Installed without a source list", color: Chika.ochre)
+                        ForEach(unlisted) { addon in
+                            row(addon.entry, list: addon.listURL, available: false)
                         }
                     }
                 }

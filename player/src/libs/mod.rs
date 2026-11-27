@@ -30,8 +30,11 @@ pub struct HostState {
     pub store: GlobalStore,
     pub defaults: UserDefaults,
     pub stdout: String,
+    pub jar: std::sync::Arc<reqwest::cookie::Jar>,
     pub client: reqwest::blocking::Client,
     pub network_error: Option<String>,
+    /// Set when a request ended on a Cloudflare check or block page; fails the add-on call.
+    pub cloudflare: Option<String>,
     pub interval: std::time::Duration,
     pub next_request: Option<std::time::Instant>,
 }

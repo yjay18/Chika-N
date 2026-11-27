@@ -2,7 +2,7 @@
 > download manga through Aidoku-format add-ons. It is not on any store and ships with no sources: you
 > add a source list yourself (Browse → Manage add-ons).
 >
-> **Download:** [Chika-N for Mac](https://github.com/yjay18/Chika-N/releases/latest) (Apple Silicon,
+> **Download:** [Chika-N for Mac](https://github.com/yjay18/Chika-N/releases/latest) (Apple Silicon or Intel,
 > macOS 15 or later). The rest of this README is the original Chika's.
 
 <p align="center">

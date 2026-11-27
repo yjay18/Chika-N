@@ -1,7 +1,7 @@
 // Adapted from aidoku-rs (MIT), Copyright (c) 2022-2025 Skittyblock.
 use crate::{
     FFIResult, HostState, Ptr, Rid,
-    libs::{HtmlDocument, HtmlElement, HtmlNode, StoreItem},
+    libs::{HtmlDocument, HtmlNode, StoreItem},
 };
 use scraper::Selector;
 use wasmi::Caller;
@@ -212,8 +212,20 @@ pub fn remove_attr(
     -1
 }
 
-pub fn set_text(_env: Caller<'_, HostState>, _rid: Rid, _text: u32, _text_len: u32) -> FFIResult {
-    -1
+pub fn set_text(mut env: Caller<'_, HostState>, rid: Rid, text: u32, len: u32) -> FFIResult {
+    let Ok(text) = env.data().read_string(&env, text, len) else {
+        return Result::InvalidString.into();
+    };
+    let Some(element) = env
+        .data_mut()
+        .store
+        .get_mut(rid)
+        .and_then(StoreItem::as_html_element)
+    else {
+        return Result::InvalidDescriptor.into();
+    };
+    element.set_text(&text);
+    0
 }
 pub fn set_html(_env: Caller<'_, HostState>, _rid: Rid, _html: u32, _html_len: u32) -> FFIResult {
     -1
@@ -267,9 +279,19 @@ pub fn own_text(mut env: Caller<'_, HostState>, rid: Rid) -> FFIResult {
         Result::InvalidDescriptor.into()
     }
 }
-pub fn data(_env: Caller<'_, HostState>, _rid: Rid) -> FFIResult {
-    // i don't think scraper supports this?
-    -1
+pub fn data(mut env: Caller<'_, HostState>, rid: Rid) -> FFIResult {
+    let Some(element) = env
+        .data_mut()
+        .store
+        .get_mut(rid)
+        .and_then(StoreItem::as_html_element)
+    else {
+        return Result::InvalidDescriptor.into();
+    };
+    let Some(data) = element.data() else {
+        return Result::NoResult.into();
+    };
+    env.data_mut().store.store(StoreItem::String(data))
 }
 pub fn id(mut env: Caller<'_, HostState>, rid: Rid) -> FFIResult {
     let Some(item) = env.data_mut().store.get_mut(rid) else {
@@ -512,8 +534,17 @@ pub fn outer_html(mut env: Caller<'_, HostState>, rid: Rid) -> FFIResult {
         Result::NoResult.into()
     }
 }
-pub fn remove(_env: Caller<'_, HostState>, _rid: Rid) -> FFIResult {
-    -1
+pub fn remove(mut env: Caller<'_, HostState>, rid: Rid) -> FFIResult {
+    let Some(element) = env
+        .data_mut()
+        .store
+        .get_mut(rid)
+        .and_then(StoreItem::as_html_element)
+    else {
+        return Result::InvalidDescriptor.into();
+    };
+    element.remove();
+    0
 }
 
 pub fn select(
@@ -570,18 +601,7 @@ pub fn select_first(
         return Result::InvalidDescriptor.into();
     };
     if let Some(document) = item.as_html_document() {
-        let Some(result) = document
-            .html
-            .select(&selector)
-            .map(|element| {
-                HtmlElement(HtmlNode {
-                    html: document.html.clone(),
-                    id: element.id(),
-                    base_uri: document.base_uri.clone(),
-                })
-            })
-            .next()
-        else {
+        let Some(result) = document.select(&selector).0.into_iter().next() else {
             return Result::NoResult.into();
         };
         env.data_mut().store.store(StoreItem::HtmlElement(result))

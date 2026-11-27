@@ -1,5 +1,6 @@
 mod cbz;
 mod ffi;
+mod host;
 mod imports;
 mod libs;
 mod package;
@@ -27,14 +28,17 @@ impl Source {
         let (wasm, info, defaults) = package::load(aix_bytes.as_ref())?;
         let engine = Engine::default();
         let module = Module::new(&engine, &wasm[..]).context("Reading add-on WebAssembly")?;
+        let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
         let mut store = Store::new(
             &engine,
             HostState {
                 store: Default::default(),
                 defaults,
                 stdout: String::new(),
-                client: imports::net::client()?,
+                client: imports::net::client(jar.clone())?,
+                jar,
                 network_error: None,
+                cloudflare: None,
                 interval: std::time::Duration::ZERO,
                 next_request: None,
             },
@@ -127,6 +131,7 @@ impl Source {
         descriptors: &[Rid],
     ) -> Result<T> {
         self.store.data_mut().network_error = None;
+        self.store.data_mut().cloudflare = None;
         let result = (|| {
             let func = self
                 .instance
@@ -165,6 +170,10 @@ impl Source {
         })();
         for rid in descriptors {
             self.store.data_mut().store.remove(*rid);
+        }
+        // The add-on read a check or block page instead of content, so what it returned is wrong.
+        if let Some(note) = self.store.data_mut().cloudflare.take() {
+            return Err(anyhow!("{note}"));
         }
         let network_error = self.store.data_mut().network_error.take();
         result.with_context(|| match network_error {

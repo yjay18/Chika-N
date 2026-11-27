@@ -37,6 +37,7 @@ targets:
     platform: macOS
     sources:
       - path: Sources
+      - path: ../player/apple
       # Fonts stay a folder so ATSApplicationFontsPath can point at Contents/Resources/Fonts.
       - path: Resources/Fonts
         type: folder
@@ -101,10 +102,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.chakra.comicreader.n
         PRODUCT_NAME: Chika-N
         PRODUCT_MODULE_NAME: Chika
-        # ponytail: Apple Silicon only. Add an x86_64 slice and lipo if Intel support is needed.
-        ARCHS: arm64
         ENABLE_USER_SCRIPT_SANDBOXING: NO
-        LIBRARY_SEARCH_PATHS: $(SRCROOT)/../player/target/xcode/aarch64-apple-darwin/release
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/../player/target/xcode/$(CONFIGURATION)
         OTHER_LDFLAGS: $(inherited) -lchika_player -liconv
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/../player/include
         CODE_SIGN_ENTITLEMENTS: Chika.entitlements
@@ -115,7 +114,25 @@ targets:
         script: |
           export PATH="$HOME/.cargo/bin:$PATH"
           export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
-          cd "$SRCROOT/../player" && CARGO_HOME="$PWD/.cargo-home" CARGO_TARGET_DIR="$PWD/target/xcode" cargo build --release --lib --offline --target aarch64-apple-darwin
+          set -e
+          cd "$SRCROOT/../player"
+          export CARGO_HOME="$PWD/.cargo-home"
+          export CARGO_TARGET_DIR="$PWD/target/xcode"
+          output="$CARGO_TARGET_DIR/$CONFIGURATION"
+          mkdir -p "$output"
+          set -f
+          arches="$ARCHS"
+          set --
+          for arch in $arches; do
+            case "$arch" in
+              arm64) target=aarch64-apple-darwin ;;
+              x86_64) target=x86_64-apple-darwin ;;
+              *) echo "Unsupported Chika player architecture: $arch" >&2; exit 1 ;;
+            esac
+            cargo build --release --lib --offline --target "$target"
+            set -- "$@" "$CARGO_TARGET_DIR/$target/release/libchika_player.a"
+          done
+          lipo -create "$@" -output "$output/libchika_player.a"
     # App Store export re-signs the app and extension but not SwiftPM resource bundles, so a
     # development-signed ZIPFoundation_ZIPFoundation.bundle fails processing (ITMS-90284). Left
     # unsigned, the bundle is sealed as plain resources by the target's own signature.

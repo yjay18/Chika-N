@@ -38,11 +38,16 @@ pub fn context_create(mut env: Caller<'_, HostState>) -> Rid {
         .store
         .store(StoreItem::JsContext(Box::new(context)))
 }
-pub fn context_eval(
+pub fn context_eval(env: Caller<'_, HostState>, rid: Rid, string_ptr: Ptr, len: u32) -> FFIResult {
+    eval_context(env, rid, string_ptr, len, false)
+}
+
+fn eval_context(
     mut env: Caller<'_, HostState>,
     rid: Rid,
     string_ptr: Ptr,
     len: u32,
+    asynchronous: bool,
 ) -> FFIResult {
     let Ok(string) = env.data().read_string(&env, string_ptr, len) else {
         return Result::InvalidString.into();
@@ -59,6 +64,25 @@ pub fn context_eval(
     let Ok(result) = context.eval(src) else {
         return Result::MissingResult.into();
     };
+    let result = if asynchronous {
+        use boa_engine::{builtins::promise::PromiseState, object::builtins::JsPromise};
+        if let Some(promise) = result
+            .as_object()
+            .and_then(|object| JsPromise::from_object(object.clone()).ok())
+        {
+            if context.run_jobs().is_err() {
+                return -1;
+            }
+            match promise.state() {
+                PromiseState::Fulfilled(value) => value,
+                _ => return -1,
+            }
+        } else {
+            result
+        }
+    } else {
+        result
+    };
     let Some(result_string) = result
         .to_string(context)
         .ok()
@@ -68,13 +92,8 @@ pub fn context_eval(
     };
     env.data_mut().store.store(StoreItem::String(result_string))
 }
-pub fn context_eval_async(
-    _env: Caller<'_, HostState>,
-    _context: Rid,
-    _string_ptr: u32,
-    _len: u32,
-) -> FFIResult {
-    -1
+pub fn context_eval_async(env: Caller<'_, HostState>, rid: Rid, ptr: u32, len: u32) -> FFIResult {
+    eval_context(env, rid, ptr, len, true)
 }
 pub fn context_get(
     mut env: Caller<'_, HostState>,
@@ -107,72 +126,195 @@ pub fn context_get(
     env.data_mut().store.store(StoreItem::String(result_string))
 }
 
-pub fn webview_create(_env: Caller<'_, HostState>) -> Rid {
-    -1
+use serde_json::{Value, json};
+use std::{
+    ffi::CStr,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+fn handle(env: &Caller<'_, HostState>, rid: Rid) -> Option<u64> {
+    match env.data().store.get(rid)? {
+        StoreItem::WebView(view) => Some(view.0),
+        _ => None,
+    }
 }
+
+fn command(env: &Caller<'_, HostState>, rid: Rid, name: &CStr, args: Value) -> Option<String> {
+    crate::host::webview(handle(env, rid)?, name, args)
+}
+
+fn status(result: Option<String>) -> FFIResult {
+    if result.is_some() { 0 } else { -1 }
+}
+
+pub fn webview_create(mut env: Caller<'_, HostState>) -> Rid {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    if crate::host::webview(id, c"create", Value::Null).is_none() {
+        return -1;
+    }
+    env.data_mut()
+        .store
+        .store(StoreItem::WebView(crate::host::WebView(id)))
+}
+
 pub fn webview_set_rule_list(
-    _env: Caller<'_, HostState>,
-    _webview: Rid,
-    _string_ptr: u32,
+    env: Caller<'_, HostState>,
+    rid: Rid,
+    _ptr: u32,
     _len: u32,
 ) -> FFIResult {
-    -1
+    if handle(&env, rid).is_some() { 0 } else { -4 }
 }
-pub fn webview_load(_env: Caller<'_, HostState>, _webview: Rid, _request: Rid) -> FFIResult {
-    -1
+
+pub fn webview_load(env: Caller<'_, HostState>, rid: Rid, request: Rid) -> FFIResult {
+    let Some(StoreItem::Request(request)) = env.data().store.get(request) else {
+        return -5;
+    };
+    let Some(url) = &request.url else { return -5 };
+    let mut headers: Vec<_> = request
+        .headers
+        .iter()
+        .filter_map(|(name, value)| Some((name.as_str(), value.to_str().ok()?)))
+        .collect();
+    if !request.headers.contains_key(reqwest::header::USER_AGENT) {
+        headers.push(("user-agent", super::net::DEFAULT_USER_AGENT));
+    }
+    status(command(
+        &env,
+        rid,
+        c"load",
+        json!({
+            "url": url.as_str(), "method": format!("{:?}", request.method).to_ascii_uppercase(),
+            "headers": headers, "body": request.body
+        }),
+    ))
 }
+
 pub fn webview_load_html(
-    _env: Caller<'_, HostState>,
-    _webview: Rid,
-    _string_ptr: u32,
-    _len: u32,
-    _url_ptr: u32,
-    _url_len: u32,
+    env: Caller<'_, HostState>,
+    rid: Rid,
+    ptr: u32,
+    len: u32,
+    url_ptr: u32,
+    url_len: u32,
 ) -> FFIResult {
-    -1
+    let Ok(html) = env.data().read_string(&env, ptr, len) else {
+        return -3;
+    };
+    let url = if url_len == 0 {
+        None
+    } else {
+        let Ok(url) = env.data().read_string(&env, url_ptr, url_len) else {
+            return -3;
+        };
+        Some(url)
+    };
+    status(command(
+        &env,
+        rid,
+        c"html",
+        json!({"html": html, "url": url}),
+    ))
 }
-pub fn webview_wait_for_load(_env: Caller<'_, HostState>, _webview: Rid) -> FFIResult {
-    -1
+
+pub fn webview_wait_for_load(env: Caller<'_, HostState>, rid: Rid) -> FFIResult {
+    status(command(&env, rid, c"wait", Value::Null))
 }
-pub fn webview_eval(
-    _env: Caller<'_, HostState>,
-    _webview: Rid,
-    _string_ptr: u32,
-    _len: u32,
+
+fn eval_webview(
+    mut env: Caller<'_, HostState>,
+    rid: Rid,
+    ptr: u32,
+    len: u32,
+    asynchronous: bool,
 ) -> FFIResult {
-    -1
+    let Ok(script) = env.data().read_string(&env, ptr, len) else {
+        return -3;
+    };
+    let Some(result) = command(
+        &env,
+        rid,
+        c"eval",
+        json!({"script": script, "async": asynchronous}),
+    ) else {
+        return -1;
+    };
+    env.data_mut().store.store(StoreItem::String(result))
 }
-pub fn webview_eval_async(
-    _env: Caller<'_, HostState>,
-    _webview: Rid,
-    _string_ptr: u32,
-    _len: u32,
-) -> FFIResult {
-    -1
+
+pub fn webview_eval(env: Caller<'_, HostState>, rid: Rid, ptr: u32, len: u32) -> FFIResult {
+    eval_webview(env, rid, ptr, len, false)
 }
+
+pub fn webview_eval_async(env: Caller<'_, HostState>, rid: Rid, ptr: u32, len: u32) -> FFIResult {
+    eval_webview(env, rid, ptr, len, true)
+}
+
 pub fn webview_add_user_script(
-    _env: Caller<'_, HostState>,
-    _webview: Rid,
-    _string_ptr: u32,
-    _len: u32,
-    _at_document_end: i32,
-    _for_main_frame_only: i32,
+    env: Caller<'_, HostState>,
+    rid: Rid,
+    ptr: u32,
+    len: u32,
+    end: i32,
+    main: i32,
 ) -> FFIResult {
-    -1
+    let Ok(script) = env.data().read_string(&env, ptr, len) else {
+        return -3;
+    };
+    status(command(
+        &env,
+        rid,
+        c"script",
+        json!({"script": script, "end": end != 0, "main": main != 0}),
+    ))
 }
-pub fn webview_get_cookies(_env: Caller<'_, HostState>, _webview: Rid) -> FFIResult {
-    -1
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Cookie {
+    name: String,
+    value: String,
+    expires_date: Option<i64>,
+    domain: String,
+    path: String,
+    is_secure: bool,
+    is_http_only: bool,
 }
+
+pub fn webview_get_cookies(mut env: Caller<'_, HostState>, rid: Rid) -> FFIResult {
+    let Some(cookies) = command(&env, rid, c"cookies", Value::Null) else {
+        return -4;
+    };
+    let Ok(cookies) = serde_json::from_str::<Vec<Cookie>>(&cookies) else {
+        return -7;
+    };
+    env.data_mut().store.store_encoded(&cookies).unwrap_or(-7)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn webview_delete_cookie(
-    _env: Caller<'_, HostState>,
-    _webview: Rid,
-    _name_ptr: u32,
-    _name_len: u32,
-    _value_ptr: u32,
-    _value_len: u32,
-    _domain_ptr: u32,
-    _domain_len: u32,
+    env: Caller<'_, HostState>,
+    rid: Rid,
+    name_ptr: u32,
+    name_len: u32,
+    value_ptr: u32,
+    value_len: u32,
+    domain_ptr: u32,
+    domain_len: u32,
 ) -> FFIResult {
-    -1
+    let args = if name_len == u32::MAX {
+        Value::Null
+    } else {
+        let Ok(name) = env.data().read_string(&env, name_ptr, name_len) else {
+            return -3;
+        };
+        let Ok(value) = env.data().read_string(&env, value_ptr, value_len) else {
+            return -3;
+        };
+        let Ok(domain) = env.data().read_string(&env, domain_ptr, domain_len) else {
+            return -3;
+        };
+        json!({"name": name, "value": value, "domain": domain})
+    };
+    status(command(&env, rid, c"deleteCookie", args))
 }

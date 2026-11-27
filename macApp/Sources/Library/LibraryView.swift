@@ -11,6 +11,8 @@ struct LibraryView: View {
     @Environment(\.openSettings) private var openSettings
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var addons: AddonStore
+    @EnvironmentObject private var releases: ReleaseCheck
+    @Environment(\.openURL) private var openURL
     @State private var showPicker = false
     // What the picker does: import copies, or add files/folders in place. Kept apart from
     // showPicker because the importer clears that before its completion runs.
@@ -52,6 +54,22 @@ struct LibraryView: View {
             } else {
                 VStack(spacing: 0) {
                     header
+                    if let release = releases.available {
+                        HStack(spacing: 12) {
+                            Text("Chika-N \(release.version) is out")
+                                .font(.archivo(14, weight: 700))
+                                .foregroundStyle(Chika.cream)
+                            Spacer()
+                            Button("Download") { openURL(release.html_url) }
+                                .buttonStyle(BrowseButton(color: Chika.crimson))
+                            Button { releases.dismiss() } label: { Image(systemName: "xmark") }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Dismiss update")
+                        }
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 6)
+                        .background(Chika.inkSoft)
+                    }
                     Rectangle().fill(Chika.cream.opacity(0.12)).frame(height: 1)
                     if library.comics.isEmpty {
                         emptyLibrary

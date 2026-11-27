@@ -65,7 +65,10 @@ pub struct SourceListEntry {
 
 impl SourceList {
     pub fn fetch(url: &str) -> Result<Self> {
-        let response = net::client()?.get(url).send()?.error_for_status()?;
+        let response = net::client(Default::default())?
+            .get(url)
+            .send()?
+            .error_for_status()?;
         let base = response.url().clone();
         let mut list: Self = serde_json::from_slice(&response.bytes()?)?;
         for source in &mut list.sources {
@@ -81,7 +84,7 @@ impl SourceList {
 impl SourceListEntry {
     pub fn download(&self) -> Result<Vec<u8>> {
         let url = Url::parse(&self.download_url)?;
-        Ok(net::client()?
+        Ok(net::client(Default::default())?
             .get(url)
             .send()?
             .error_for_status()?

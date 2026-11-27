@@ -109,16 +109,18 @@ pub(crate) fn download(
                         .transpose()
                 })
                 .collect::<Result<Vec<_>>>()?;
+            let jar = host.jar.clone();
             std::thread::scope(|scope| -> Result<()> {
                 let jobs: Vec<_> = scheduled
                     .into_iter()
                     .map(|entry| {
                         entry.map(|(request, builder, start)| {
+                            let jar = &jar;
                             let job = scope.spawn(move || {
                                 std::thread::sleep(
                                     start.saturating_duration_since(std::time::Instant::now()),
                                 );
-                                execute(builder)
+                                execute(builder, jar, crate::host::solve)
                             });
                             (request, job)
                         })

@@ -1,7 +1,7 @@
 // Adapted from aidoku-rs (MIT), Copyright (c) 2022-2025 Skittyblock.
 use ego_tree::{NodeId, NodeRef, iter::Edge};
 use scraper::{CaseSensitivity, ElementRef, Html, Node, Selector};
-use std::{ops::Deref, rc::Rc};
+use std::{cell::RefCell, ops::Deref, rc::Rc};
 use url::Url;
 
 /// Appends `text` with each whitespace run (NBSP included) collapsed to one space and zero-width
@@ -30,7 +30,12 @@ fn space(out: &mut String) {
 /// Script and style contents are data, not text, to jsoup.
 fn in_raw_text(node: NodeRef<'_, Node>) -> bool {
     node.parent()
-        .and_then(|parent| parent.value().as_element().map(|element| matches!(element.name(), "script" | "style")))
+        .and_then(|parent| {
+            parent
+                .value()
+                .as_element()
+                .map(|element| matches!(element.name(), "script" | "style"))
+        })
         .unwrap_or(false)
 }
 
@@ -38,11 +43,51 @@ fn in_raw_text(node: NodeRef<'_, Node>) -> bool {
 fn is_block(name: &str) -> bool {
     matches!(
         name,
-        "html" | "body" | "address" | "article" | "aside" | "blockquote" | "center" | "dd" | "details"
-            | "dir" | "div" | "dl" | "dt" | "fieldset" | "figcaption" | "figure" | "footer" | "form"
-            | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "header" | "hgroup" | "hr" | "li" | "main"
-            | "menu" | "nav" | "ol" | "p" | "pre" | "section" | "summary" | "table" | "caption"
-            | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td" | "ul"
+        "html"
+            | "body"
+            | "address"
+            | "article"
+            | "aside"
+            | "blockquote"
+            | "center"
+            | "dd"
+            | "details"
+            | "dir"
+            | "div"
+            | "dl"
+            | "dt"
+            | "fieldset"
+            | "figcaption"
+            | "figure"
+            | "footer"
+            | "form"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "header"
+            | "hgroup"
+            | "hr"
+            | "li"
+            | "main"
+            | "menu"
+            | "nav"
+            | "ol"
+            | "p"
+            | "pre"
+            | "section"
+            | "summary"
+            | "table"
+            | "caption"
+            | "thead"
+            | "tbody"
+            | "tfoot"
+            | "tr"
+            | "th"
+            | "td"
+            | "ul"
     )
 }
 
@@ -51,24 +96,53 @@ mod text_tests {
     use super::*;
 
     fn element(html: &str) -> HtmlElement {
-        let html = Rc::new(Html::parse_fragment(html));
+        let html = Html::parse_fragment(html);
         let id = html.root_element().first_child().unwrap().id();
-        HtmlElement(HtmlNode { html, base_uri: None, id })
+        HtmlElement(HtmlNode {
+            html: Rc::new(RefCell::new(html)),
+            base_uri: None,
+            id,
+        })
+    }
+
+    #[test]
+    fn data_and_mutations() {
+        let document = HtmlDocument::parse_fragment(
+            "<div>one<script> x < y </script><!--comment--><style>a {}</style></div>",
+            None,
+        );
+        let selector = Selector::parse("div").unwrap();
+        let element = document.select(&selector).0.remove(0);
+        let alias = element.clone();
+        assert_eq!(element.data().unwrap(), " x < y commenta {}");
+        element.set_text("<literal>");
+        assert_eq!(alias.text(true).unwrap(), "<literal>");
+        assert_eq!(alias.html().unwrap(), "&lt;literal&gt;");
+        element.remove();
+        assert!(document.select(&selector).0.is_empty());
+        assert!(alias.parent().is_none());
     }
 
     #[test]
     fn text_matches_jsoup() {
         let card = element("<a>\n  <span class=badge>Official</span>\n      One&nbsp;Piece\n</a>");
         assert_eq!(card.text(true).unwrap(), "Official One Piece");
-        let blocks = element("<div><p>Hello<b>there</b></p><p>now</p>line<br>break<script>x()</script></div>");
+        let blocks = element(
+            "<div><p>Hello<b>there</b></p><p>now</p>line<br>break<script>x()</script></div>",
+        );
         assert_eq!(blocks.text(true).unwrap(), "Hellothere now line break");
-        assert_eq!(element("<p>Hello <b>there</b>  now!</p>").own_text().unwrap(), "Hello now!");
+        assert_eq!(
+            element("<p>Hello <b>there</b>  now!</p>")
+                .own_text()
+                .unwrap(),
+            "Hello now!"
+        );
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct HtmlDocument {
-    pub html: Rc<Html>,
+    pub html: Rc<RefCell<Html>>,
     pub base_uri: Option<Rc<Url>>,
 }
 
@@ -77,7 +151,7 @@ pub struct HtmlElement(pub HtmlNode);
 
 #[derive(Debug, Clone)]
 pub struct HtmlNode {
-    pub html: Rc<Html>,
+    pub html: Rc<RefCell<Html>>,
     pub base_uri: Option<Rc<Url>>,
     pub id: NodeId,
 }
@@ -90,7 +164,7 @@ impl HtmlDocument {
         let html = Html::parse_document(html);
         let base_uri = base_uri.and_then(|s| Url::parse(s).ok()).map(Rc::new);
         Self {
-            html: Rc::new(html),
+            html: Rc::new(RefCell::new(html)),
             base_uri,
         }
     }
@@ -99,15 +173,19 @@ impl HtmlDocument {
         let html = Html::parse_fragment(html);
         let base_uri = base_uri.and_then(|s| Url::parse(s).ok()).map(Rc::new);
         Self {
-            html: Rc::new(html),
+            html: Rc::new(RefCell::new(html)),
             base_uri,
         }
     }
 
     pub fn select(&self, selector: &Selector) -> HtmlElementList {
-        let elements: Vec<HtmlElement> = self
-            .html
-            .select_with_root(selector)
+        let html = self.html.borrow();
+        let elements: Vec<HtmlElement> = html
+            .tree
+            .root()
+            .descendants()
+            .filter_map(ElementRef::wrap)
+            .filter(|element| selector.matches(element))
             .map(|element| {
                 HtmlElement(HtmlNode {
                     html: self.html.clone(),
@@ -123,35 +201,40 @@ impl HtmlDocument {
 
 impl HtmlNode {
     pub fn is_element(&self) -> bool {
-        let Some(node) = self.html.tree.get(self.id) else {
+        let html = self.html.borrow();
+        let Some(node) = html.tree.get(self.id) else {
             return false;
         };
         node.value().is_element()
     }
 
     pub fn is_document(&self) -> bool {
-        let Some(node) = self.html.tree.get(self.id) else {
+        let html = self.html.borrow();
+        let Some(node) = html.tree.get(self.id) else {
             return false;
         };
         node.value().is_document()
     }
 
     pub fn is_text(&self) -> bool {
-        let Some(node) = self.html.tree.get(self.id) else {
+        let html = self.html.borrow();
+        let Some(node) = html.tree.get(self.id) else {
             return false;
         };
         node.value().is_text()
     }
 
     pub fn is_comment(&self) -> bool {
-        let Some(node) = self.html.tree.get(self.id) else {
+        let html = self.html.borrow();
+        let Some(node) = html.tree.get(self.id) else {
             return false;
         };
         node.value().is_comment()
     }
 
     pub fn child_nodes(&self) -> Option<Vec<HtmlNode>> {
-        let node = self.html.tree.get(self.id)?;
+        let html = self.html.borrow();
+        let node = html.tree.get(self.id)?;
         Some(
             node.children()
                 .map(|node| self.child_node(node.id()))
@@ -160,12 +243,14 @@ impl HtmlNode {
     }
 
     pub fn parent(&self) -> Option<HtmlNode> {
-        let node = self.html.tree.get(self.id)?;
+        let html = self.html.borrow();
+        let node = html.tree.get(self.id)?;
         node.parent().map(|node| self.child_node(node.id()))
     }
 
     pub fn siblings(&self) -> Option<Vec<HtmlNode>> {
-        let node = self.html.tree.get(self.id)?;
+        let html = self.html.borrow();
+        let node = html.tree.get(self.id)?;
         Some(
             node.next_siblings()
                 .map(|node| self.child_node(node.id()))
@@ -174,17 +259,20 @@ impl HtmlNode {
     }
 
     pub fn next_sibling(&self) -> Option<HtmlNode> {
-        let node = self.html.tree.get(self.id)?;
+        let html = self.html.borrow();
+        let node = html.tree.get(self.id)?;
         node.next_sibling().map(|node| self.child_node(node.id()))
     }
 
     pub fn prev_sibling(&self) -> Option<HtmlNode> {
-        let node = self.html.tree.get(self.id)?;
+        let html = self.html.borrow();
+        let node = html.tree.get(self.id)?;
         node.prev_sibling().map(|node| self.child_node(node.id()))
     }
 
     pub fn text(&self) -> Option<String> {
-        let node = self.html.tree.get(self.id)?;
+        let html = self.html.borrow();
+        let node = html.tree.get(self.id)?;
         node.value().as_text().map(|text| text.deref().into())
     }
 
@@ -199,11 +287,11 @@ impl HtmlNode {
 
 impl HtmlElement {
     pub fn select(&self, selector: &Selector) -> Option<HtmlElementList> {
-        let node = self.0.html.tree.get(self.0.id)?;
+        let html = self.0.html.borrow();
+        let node = html.tree.get(self.0.id)?;
         let element = ElementRef::wrap(node)?;
 
-        let elements: Vec<HtmlElement> = element
-            .select_with_root(selector)
+        let elements: Vec<HtmlElement> = select_with_root(element, selector)
             .map(|element| self.child(element.id()))
             .collect();
 
@@ -211,11 +299,11 @@ impl HtmlElement {
     }
 
     pub fn select_first(&self, selector: &Selector) -> Option<HtmlElement> {
-        let node = self.0.html.tree.get(self.0.id)?;
+        let html = self.0.html.borrow();
+        let node = html.tree.get(self.0.id)?;
         let element = ElementRef::wrap(node)?;
 
-        element
-            .select_with_root(selector)
+        select_with_root(element, selector)
             .next()
             .map(|element| self.child(element.id()))
     }
@@ -223,7 +311,8 @@ impl HtmlElement {
     pub fn attr(&self, name: &str) -> Option<String> {
         let has_abs_prefix = name.starts_with("abs:");
         let name = if has_abs_prefix { &name[4..] } else { name };
-        let node = self.0.html.tree.get(self.0.id)?;
+        let html = self.0.html.borrow();
+        let node = html.tree.get(self.0.id)?;
         let element = ElementRef::wrap(node)?;
         let attr = element.attr(name).map(|value| value.to_string());
         if has_abs_prefix {
@@ -249,7 +338,8 @@ impl HtmlElement {
     /// `trimmed` is jsoup's `text()`, which add-ons are written against: whitespace runs collapse to one
     /// space, block elements and `<br>` separate words, script/style are skipped. Untrimmed is the raw text.
     pub fn text(&self, trimmed: bool) -> Option<String> {
-        let root = ElementRef::wrap(self.0.html.tree.get(self.0.id)?)?;
+        let html = self.0.html.borrow();
+        let root = ElementRef::wrap(html.tree.get(self.0.id)?)?;
         if !trimmed {
             return Some(root.text().collect());
         }
@@ -259,7 +349,8 @@ impl HtmlElement {
                 Edge::Open(node) => match node.value() {
                     Node::Text(text) if !in_raw_text(node) => push_normalised(&mut out, text),
                     Node::Element(element)
-                        if (is_block(element.name()) || element.name() == "br") && !out.is_empty() =>
+                        if (is_block(element.name()) || element.name() == "br")
+                            && !out.is_empty() =>
                     {
                         space(&mut out)
                     }
@@ -272,7 +363,12 @@ impl HtmlElement {
                         Node::Element(element) => !is_block(element.name()),
                         _ => false,
                     });
-                    if node.value().as_element().is_some_and(|element| is_block(element.name())) && inline_next {
+                    if node
+                        .value()
+                        .as_element()
+                        .is_some_and(|element| is_block(element.name()))
+                        && inline_next
+                    {
                         space(&mut out)
                     }
                 }
@@ -281,26 +377,63 @@ impl HtmlElement {
         Some(out.trim().to_string())
     }
 
+    pub fn data(&self) -> Option<String> {
+        let html = self.0.html.borrow();
+        let root = html.tree.get(self.0.id)?;
+        let mut output = String::new();
+        for node in root.descendants() {
+            match node.value() {
+                Node::Text(text) if in_raw_text(node) => output.push_str(text),
+                Node::Comment(comment) => output.push_str(comment),
+                _ => {}
+            }
+        }
+        Some(output)
+    }
+
+    pub fn set_text(&self, text: &str) {
+        let mut html = self.0.html.borrow_mut();
+        let mut node = html.tree.get_mut(self.0.id).unwrap();
+        while let Some(mut child) = node.first_child() {
+            child.detach();
+        }
+        node.append(Node::Text(scraper::node::Text { text: text.into() }));
+    }
+
+    pub fn remove(&self) {
+        self.0
+            .html
+            .borrow_mut()
+            .tree
+            .get_mut(self.0.id)
+            .unwrap()
+            .detach();
+    }
+
     pub fn html(&self) -> Option<String> {
-        let node = self.0.html.tree.get(self.0.id)?;
+        let html = self.0.html.borrow();
+        let node = html.tree.get(self.0.id)?;
         let element = ElementRef::wrap(node)?;
         Some(element.inner_html())
     }
 
     pub fn outer_html(&self) -> Option<String> {
-        let node = self.0.html.tree.get(self.0.id)?;
+        let html = self.0.html.borrow();
+        let node = html.tree.get(self.0.id)?;
         let element = ElementRef::wrap(node)?;
         Some(element.html())
     }
 
     pub fn parent(&self) -> Option<HtmlElement> {
-        let node = self.0.html.tree.get(self.0.id)?;
+        let html = self.0.html.borrow();
+        let node = html.tree.get(self.0.id)?;
         let element = ElementRef::wrap(node)?;
         element.parent().map(|element| self.child(element.id()))
     }
 
     pub fn children(&self) -> Option<HtmlElementList> {
-        let node = self.0.html.tree.get(self.0.id)?;
+        let html = self.0.html.borrow();
+        let node = html.tree.get(self.0.id)?;
         let element = ElementRef::wrap(node)?;
         Some(HtmlElementList(
             element
@@ -311,7 +444,8 @@ impl HtmlElement {
     }
 
     pub fn siblings(&self) -> Option<HtmlElementList> {
-        let node = self.0.html.tree.get(self.0.id)?;
+        let html = self.0.html.borrow();
+        let node = html.tree.get(self.0.id)?;
         let element = ElementRef::wrap(node)?;
         Some(HtmlElementList(
             element
@@ -322,7 +456,8 @@ impl HtmlElement {
     }
 
     pub fn next_sibling(&self) -> Option<HtmlElement> {
-        let node = self.0.html.tree.get(self.0.id)?;
+        let html = self.0.html.borrow();
+        let node = html.tree.get(self.0.id)?;
         let element = ElementRef::wrap(node)?;
         element
             .next_sibling()
@@ -330,7 +465,8 @@ impl HtmlElement {
     }
 
     pub fn prev_sibling(&self) -> Option<HtmlElement> {
-        let node = self.0.html.tree.get(self.0.id)?;
+        let html = self.0.html.borrow();
+        let node = html.tree.get(self.0.id)?;
         let element = ElementRef::wrap(node)?;
         element
             .prev_sibling()
@@ -339,7 +475,8 @@ impl HtmlElement {
 
     /// jsoup's `ownText()`: only this element's own text nodes, normalised, `<br>` as a space.
     pub fn own_text(&self) -> Option<String> {
-        let element = ElementRef::wrap(self.0.html.tree.get(self.0.id)?)?;
+        let html = self.0.html.borrow();
+        let element = ElementRef::wrap(html.tree.get(self.0.id)?)?;
         let mut out = String::new();
         for child in element.children() {
             match child.value() {
@@ -352,25 +489,29 @@ impl HtmlElement {
     }
 
     pub fn id(&self) -> Option<String> {
-        let node = self.0.html.tree.get(self.0.id)?;
+        let html = self.0.html.borrow();
+        let node = html.tree.get(self.0.id)?;
         let element = ElementRef::wrap(node)?;
         element.value().id().map(|s| s.to_string())
     }
 
     pub fn tag_name(&self) -> Option<String> {
-        let node = self.0.html.tree.get(self.0.id)?;
+        let html = self.0.html.borrow();
+        let node = html.tree.get(self.0.id)?;
         let element = ElementRef::wrap(node)?;
         Some(element.value().name().to_string())
     }
 
     pub fn class_name(&self) -> Option<String> {
-        let node = self.0.html.tree.get(self.0.id)?;
+        let html = self.0.html.borrow();
+        let node = html.tree.get(self.0.id)?;
         let element = ElementRef::wrap(node)?;
         Some(element.value().classes().collect::<Vec<&str>>().join(" "))
     }
 
     pub fn has_class(&self, class: &str) -> bool {
-        let Some(node) = self.0.html.tree.get(self.0.id) else {
+        let html = self.0.html.borrow();
+        let Some(node) = html.tree.get(self.0.id) else {
             return false;
         };
         let Some(element) = ElementRef::wrap(node) else {
@@ -382,7 +523,8 @@ impl HtmlElement {
     }
 
     pub fn has_attr(&self, name: &str) -> bool {
-        let Some(node) = self.0.html.tree.get(self.0.id) else {
+        let html = self.0.html.borrow();
+        let Some(node) = html.tree.get(self.0.id) else {
             return false;
         };
         let Some(element) = ElementRef::wrap(node) else {
@@ -477,68 +619,13 @@ impl HtmlElementList {
     }
 }
 
-pub trait SelectWithRoot<'a, 'b> {
-    fn select_with_root(&'a self, selector: &'b Selector) -> SelectRoot<'a, 'b>;
-}
-
-pub struct SelectRoot<'a, 'b> {
-    root: Option<std::iter::Once<ElementRef<'a>>>,
-    select_el: Option<scraper::element_ref::Select<'a, 'b>>,
-    select_doc: Option<scraper::html::Select<'a, 'b>>,
-}
-
-impl<'a> Iterator for SelectRoot<'a, '_> {
-    type Item = ElementRef<'a>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.root.is_some() {
-            self.root.take()?.next()
-        } else if let Some(select) = self.select_el.as_mut() {
-            select.next()
-        } else if let Some(select) = self.select_doc.as_mut() {
-            select.next()
-        } else {
-            None
-        }
-    }
-}
-
-impl<'a, 'b> SelectWithRoot<'a, 'b> for Html {
-    fn select_with_root(&'a self, selector: &'b Selector) -> SelectRoot<'a, 'b> {
-        let root_el = self.tree.root();
-
-        let root = if let Some(element) = ElementRef::wrap(root_el)
-            && selector.matches(&element)
-        {
-            Some(std::iter::once(element))
-        } else {
-            None
-        };
-
-        let select = self.select(selector);
-
-        SelectRoot {
-            root,
-            select_el: None,
-            select_doc: Some(select),
-        }
-    }
-}
-
-impl<'a, 'b> SelectWithRoot<'a, 'b> for ElementRef<'a> {
-    fn select_with_root(&'a self, selector: &'b Selector) -> SelectRoot<'a, 'b> {
-        let root = if selector.matches(self) {
-            Some(std::iter::once(*self))
-        } else {
-            None
-        };
-
-        let select = self.select(selector);
-
-        SelectRoot {
-            root,
-            select_el: Some(select),
-            select_doc: None,
-        }
-    }
+fn select_with_root<'a, 'b>(
+    element: ElementRef<'a>,
+    selector: &'b Selector,
+) -> impl Iterator<Item = ElementRef<'a>> + use<'a, 'b> {
+    selector
+        .matches(&element)
+        .then_some(element)
+        .into_iter()
+        .chain(element.select(selector))
 }
