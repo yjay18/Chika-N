@@ -47,11 +47,11 @@ struct BrowseView: View {
                     resultGrid(selected)
                 } else {
                     VStack(spacing: 14) {
-                        Text("NO SOURCES YET").font(.anton(32))
-                        Text("Chika-N comes with no sources. Add a source list to find add-ons.")
+                        Text("NO ADD-ONS YET").font(.anton(32))
+                        Text("Pick the sites you want from the community list to start browsing.")
                             .font(.archivo(15)).foregroundStyle(Chika.creamMuted)
                             .multilineTextAlignment(.center)
-                        Button("Add source list") { managing = true }
+                        Button("Choose add-ons") { managing = true }
                             .buttonStyle(BrowseButton())
                             .accessibilityIdentifier("addSourceList")
                     }

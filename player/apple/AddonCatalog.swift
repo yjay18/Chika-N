@@ -32,7 +32,14 @@ class AddonCatalog: ObservableObject {
     private let directory = URL.applicationSupportDirectory.appending(path: "Chika-N/addons", directoryHint: .isDirectory)
     private var index: URL { directory.appending(path: "index.json") }
 
+    /// The list Chika-N starts with: it ships outside the App Store. Added on first launch only, so
+    /// removing it sticks (the key then holds an empty list).
+    static let communityList = URL(string: "https://aidoku-community.github.io/sources/index.min.json")!
+
     init() {
+        if UserDefaults.standard.object(forKey: "chika.addonLists") == nil {
+            UserDefaults.standard.set([Self.communityList.absoluteString], forKey: "chika.addonLists")
+        }
         listURLs = UserDefaults.standard.stringArray(forKey: "chika.addonLists")?.compactMap { URL(string: $0) } ?? []
         let index = directory.appending(path: "index.json")
         installed = (try? JSONDecoder().decode([InstalledAddon].self, from: Data(contentsOf: index))) ?? []

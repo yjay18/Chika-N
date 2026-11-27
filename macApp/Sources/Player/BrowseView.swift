@@ -71,10 +71,10 @@ struct BrowseView: View {
             } else {
                 VStack(spacing: 14) {
                     ChikaMark(size: 64)
-                    Text("NO SOURCES YET").font(.anton(36))
-                    Text("Chika-N comes with no sources. Add a source list to find add-ons.")
+                    Text("NO ADD-ONS YET").font(.anton(36))
+                    Text("Pick the sites you want from the community list to start browsing.")
                         .font(.archivo(15)).foregroundStyle(Chika.creamMuted)
-                    Button("Add source list") { managing = true }.buttonStyle(BrowseButton())
+                    Button("Choose add-ons") { managing = true }.buttonStyle(BrowseButton())
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
