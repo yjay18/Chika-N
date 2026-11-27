@@ -318,8 +318,9 @@ struct ReaderView: View {
             }
             #if targetEnvironment(macCatalyst)
             .keyboardShortcut(.escape, modifiers: [])
-            .accessibilityLabel("Back to library")
             #endif
+            .accessibilityLabel("Back to library")
+            .accessibilityIdentifier("readerBack")
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.archivo(14, weight: 800)).foregroundColor(Chika.cream).lineLimit(1)
                 Text(pageStatus).font(.archivo(9)).tracking(1.4).foregroundColor(Chika.creamMuted)

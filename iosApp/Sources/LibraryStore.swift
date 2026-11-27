@@ -96,14 +96,32 @@ final class LibraryStore: ObservableObject {
             // CBZ/ZIP: copy the same container in under a .cbz name so refresh()'s scan finds it.
             do {
                 try? FileManager.default.removeItem(at: dest)
-                try FileManager.default.copyItem(at: url, to: dest)
-                ReadingProgress.markOpened(dest)   // fresh import sorts to the top
+                try copyCBZ(from: url, to: dest)
             } catch {
                 importError = "Couldn't import \(url.lastPathComponent): \(error.localizedDescription)"
             }
             refresh()
         }
         #endif
+    }
+
+    // Player archives are already CBZs. Preserve existing comics even if titles collide.
+    func importDownloadedComic(from url: URL) throws -> URL {
+        let name = url.deletingPathExtension().lastPathComponent
+        var destination = dir.appendingPathComponent(name).appendingPathExtension("cbz")
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: destination.path) {
+            destination = dir.appendingPathComponent("\(name) (\(suffix))").appendingPathExtension("cbz")
+            suffix += 1
+        }
+        try copyCBZ(from: url, to: destination)
+        refresh()
+        return destination
+    }
+
+    private func copyCBZ(from source: URL, to destination: URL) throws {
+        try FileManager.default.copyItem(at: source, to: destination)
+        ReadingProgress.markOpened(destination)
     }
 
     #if targetEnvironment(macCatalyst)

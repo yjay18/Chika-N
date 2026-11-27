@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Identifiable wrapper so the reader can be presented via `.fullScreenCover(item:)`.
-private struct OpenComic: Identifiable {
+struct OpenComic: Identifiable {
     let url: URL
     var id: String { url.absoluteString }
 }
@@ -11,7 +11,9 @@ private struct OpenComic: Identifiable {
 /// grid of comic cards with issue tags and Anton titles.
 struct LibraryView: View {
     @EnvironmentObject private var settings: ChikaSettings
-    @StateObject private var library = LibraryStore()
+    @EnvironmentObject private var library: LibraryStore
+    @StateObject private var releaseCheck = ReleaseCheck()
+    @State private var showBrowse = false
     @State private var showPicker = false
     @State private var showMenu = false
     // Comic awaiting delete confirmation (Android shows a "Remove comic?" dialog before deleting).
@@ -44,6 +46,7 @@ struct LibraryView: View {
 
                 VStack(spacing: 0) {
                     header
+                    releaseBanner
                     content
                 }
             }
@@ -56,6 +59,10 @@ struct LibraryView: View {
             .fullScreenCover(isPresented: $showMenu) {
                 MenuView().environmentObject(settings)
             }
+            .fullScreenCover(isPresented: $showBrowse, onDismiss: reloadProgress) {
+                BrowseView()
+            }
+            .task { await releaseCheck.check() }
             .fileImporter(
                 isPresented: $showPicker,
                 allowedContentTypes: LibraryStore.importableTypes,
@@ -114,6 +121,16 @@ struct LibraryView: View {
             HStack(alignment: .top, spacing: 12) {
                 ChikaWordmark()
                 Spacer()
+                Button { showBrowse = true } label: {
+                    Image(systemName: "books.vertical")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(Chika.cream)
+                        .frame(width: 36, height: 36)
+                        .background(Chika.cream.opacity(0.10))
+                        .clipShape(Circle())
+                }
+                .accessibilityLabel("Browse")
+                .accessibilityIdentifier("browseButton")
                 Button { showMenu = true } label: {
                     Image(systemName: "line.3.horizontal")
                         .font(.system(size: 18, weight: .bold))
@@ -122,6 +139,7 @@ struct LibraryView: View {
                         .background(Chika.cream.opacity(0.10))
                         .clipShape(Circle())
                 }
+                .accessibilityLabel("Menu")
             }
             HStack(alignment: .center) {
                 OchreBadge(text: "Your Library")
@@ -145,6 +163,22 @@ struct LibraryView: View {
         .padding(.horizontal, 18)
         .padding(.top, 40)
         .padding(.bottom, 6)
+    }
+
+    @ViewBuilder private var releaseBanner: some View {
+        if let release = releaseCheck.available {
+            HStack {
+                Text("Chika-N \(release.version) is out").font(.archivo(13, weight: 800))
+                Spacer()
+                Link("Download", destination: release.html_url).foregroundStyle(Chika.ochre)
+                Button { releaseCheck.dismiss() } label: { Image(systemName: "xmark") }
+                    .accessibilityLabel("Dismiss update")
+            }
+            .padding(10)
+            .foregroundStyle(Chika.cream)
+            .background(Chika.inkSoft, in: RoundedCornerShape(cornerRadius: 4))
+            .padding(.horizontal, 18)
+        }
     }
 
     // Grid of comic cards followed by the "LOAD COMIC" tile, matching Android's single grid (the

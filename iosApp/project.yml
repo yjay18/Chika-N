@@ -14,7 +14,7 @@ settings:
     # App Store versioning: CI overrides these per release (see release-ios workflow); the
     # defaults keep local archives valid. CURRENT_PROJECT_VERSION must increase monotonically
     # per App Store Connect upload.
-    MARKETING_VERSION: "0.2.1"
+    MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     # Automatic signing. Set your Apple Developer Team ID here (Xcode → Settings → Accounts),
     # or override with xcodebuild DEVELOPMENT_TEAM=XXXXXXXXXX for CI/App Store archives.
@@ -38,14 +38,16 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+      - path: ../player/apple
     dependencies:
+      - sdk: CoreFoundation.framework
       - package: ZIPFoundation
       - package: SwiftArchive
         product: libarchive
     info:
       path: Sources/Info.plist
       properties:
-        CFBundleDisplayName: Chika
+        CFBundleDisplayName: Chika-N
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         # The app uses no encryption beyond what the OS provides — declares export compliance so
@@ -97,7 +99,7 @@ targets:
                 - cbr
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.chakra.comicreader
+        PRODUCT_BUNDLE_IDENTIFIER: com.chakra.comicreader.n
         TARGETED_DEVICE_FAMILY: "1,2"
         # Mac Catalyst is off: the native macApp ships as the Mac version of this App Store record
         # (same bundle ID, universal purchase), and only one Mac build can own it. "Designed for
@@ -121,14 +123,51 @@ targets:
         "FRAMEWORK_SEARCH_PATHS[sdk=macosx*]":
           - "$(inherited)"
           - "$(SRCROOT)/../shared/build/bin/macCatalystArm64/releaseFramework"
+        # ponytail: the player and Kotlin framework support Apple Silicon simulators only.
+        "ARCHS[sdk=iphonesimulator*]": arm64
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]":
+          - "$(inherited)"
+          - "$(SRCROOT)/../player/target/xcode/aarch64-apple-ios/release"
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]":
+          - "$(inherited)"
+          - "$(SRCROOT)/../player/target/xcode/aarch64-apple-ios-sim/release"
+        SWIFT_INCLUDE_PATHS: "$(SRCROOT)/../player/include"
         OTHER_LDFLAGS:
           - "$(inherited)"
           - "-framework"
           - "ChikaShared"
+          - "-lchika_player"
+          - "-liconv"
     preBuildScripts:
       - name: Build Kotlin shared framework
         script: exec "$SRCROOT/scripts/build-shared.sh"
         basedOnDependencyAnalysis: false
+      - name: Build Rust player
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          case "$PLATFORM_NAME" in
+            iphoneos) target=aarch64-apple-ios ;;
+            iphonesimulator) target=aarch64-apple-ios-sim ;;
+            *) echo "Unsupported player platform: $PLATFORM_NAME" >&2; exit 1 ;;
+          esac
+          cd "$SRCROOT/../player"
+          exec /usr/bin/env -i HOME="$HOME" PATH="$HOME/.cargo/bin:/usr/bin:/bin" \
+            TMPDIR="${TMPDIR:-/tmp}" IPHONEOS_DEPLOYMENT_TARGET="$IPHONEOS_DEPLOYMENT_TARGET" \
+            CARGO_HOME="$PWD/.cargo-home" CARGO_TARGET_DIR="$PWD/target/xcode" \
+            cargo build --release --lib --offline --target "$target"
+
+  ChikaNUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Chika
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.chakra.comicreader.n.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        "ARCHS[sdk=iphonesimulator*]": arm64
 
 schemes:
   Chika:
@@ -137,5 +176,8 @@ schemes:
         Chika: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets: [ChikaNUITests]
     archive:
       config: Release
