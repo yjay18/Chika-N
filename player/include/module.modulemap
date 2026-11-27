@@ -1,0 +1,4 @@
+module ChikaPlayerFFI {
+    header "chika_player.h"
+    export *
+}

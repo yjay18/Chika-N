@@ -10,6 +10,7 @@ struct LibraryView: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openSettings) private var openSettings
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var addons: AddonStore
     @State private var showPicker = false
     // What the picker does: import copies, or add files/folders in place. Kept apart from
     // showPicker because the importer clears that before its completion runs.
@@ -30,6 +31,15 @@ struct LibraryView: View {
     /// The library window, which File > Show Library (⌘N) brings forward rather than open a second.
     static let window = WeakWindow()
 
+    /// Brings the one library window forward, or opens it once closed (File > Show Library, Browse Sources).
+    static func show(_ openWindow: OpenWindowAction) {
+        if let window = window.value, window.isVisible || window.isMiniaturized {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow(id: "library")
+        }
+    }
+
     // Top-aligned so covers line up when titles and issue lines differ in height.
     private let columns = [GridItem(.adaptive(minimum: 170, maximum: 220), spacing: 24, alignment: .top)]
 
@@ -37,13 +47,17 @@ struct LibraryView: View {
         ZStack {
             settings.ground.ignoresSafeArea()
             Halftone(color: Chika.crimson, alpha: 0.035).ignoresSafeArea()
-            VStack(spacing: 0) {
-                header
-                Rectangle().fill(Chika.cream.opacity(0.12)).frame(height: 1)
-                if library.comics.isEmpty {
-                    emptyLibrary
-                } else {
-                    comicGrid
+            if addons.browsing {
+                BrowseView()   // same window; its Chika logo comes back here
+            } else {
+                VStack(spacing: 0) {
+                    header
+                    Rectangle().fill(Chika.cream.opacity(0.12)).frame(height: 1)
+                    if library.comics.isEmpty {
+                        emptyLibrary
+                    } else {
+                        comicGrid
+                    }
                 }
             }
         }
@@ -194,6 +208,14 @@ struct LibraryView: View {
             }
             .accessibilityLabel("Settings")
             .help("Settings")
+            Button { addons.browsing = true } label: {
+                Image(systemName: "books.vertical")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundColor(Chika.cream)
+                    .frame(width: 36, height: 36)
+            }
+            .accessibilityLabel("Browse add-on sources")
+            .help("Browse add-on sources (⌘B)")
             Button { pickMode = .inPlace; showPicker = true } label: {
                 Image(systemName: "folder.badge.plus")
                     .font(.system(size: 18, weight: .medium))
@@ -349,7 +371,8 @@ struct ComicCard: View {
 
     private var title: String { url.comicTitle.uppercased() }
     private var lastPage: Int { progress?.page ?? 0 }
-    private var pageCount: Int { progress?.total ?? pages }
+    // A downloaded chapter has a direction stored before it is opened, with no page count yet.
+    private var pageCount: Int { progress.flatMap { $0.total > 0 ? $0.total : nil } ?? pages }
     private var started: Bool { progress?.started ?? false }
     // "Vol. 2 · #3 · Writer" from ComicInfo.xml, when it has any of them.
     private var issueLine: String? {

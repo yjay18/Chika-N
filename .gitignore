@@ -42,3 +42,8 @@ training/*.npy
 /macApp/Thumbnails/Info.plist
 /macApp/ChikaCore/.build/
 /macApp/ChikaCore/.swiftpm/
+
+# Chika-N source player (player/): build output, local cargo cache, sample add-ons (never tracked)
+/player/target/
+/player/.cargo-home/
+/player/testdata/

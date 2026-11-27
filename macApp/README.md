@@ -3,6 +3,25 @@
 Native macOS 15+ SwiftUI app (not Catalyst). The Xcode project is generated from `project.yml`
 with [XcodeGen](https://github.com/yonaskolb/XcodeGen) and is not committed.
 
+## Release (Chika-N, Developer ID)
+
+Friends download a zip from the fork's GitHub release. The app is signed with Developer ID and
+notarized, so it opens with a double-click. This needs Xcode signed in to the team's Apple account
+and the "Developer ID Application" certificate in the keychain.
+
+```sh
+cd macApp && xcodegen generate
+xcodebuild -project Chika.xcodeproj -scheme Chika -configuration Release -derivedDataPath build/DerivedData \
+  -clonedSourcePackagesDirPath build/SourcePackages -disableAutomaticPackageResolution \
+  -archivePath build/Chika-N.xcarchive archive
+# Re-sign with Developer ID and send to Apple's notary service:
+xcodebuild -exportArchive -archivePath build/Chika-N.xcarchive -exportOptionsPlist ExportOptions-DeveloperID.plist \
+  -exportPath build/export -allowProvisioningUpdates
+# Once Apple has notarized it (minutes), fetch the stapled app and zip it:
+xcodebuild -exportNotarizedApp -archivePath build/Chika-N.xcarchive -exportPath build/notarized
+ditto -c -k --keepParent build/notarized/Chika-N.app build/Chika-N-mac.zip
+```
+
 ## Generate, build, test, run
 
 ```sh
@@ -30,7 +49,7 @@ To try a comic: copy `iosApp/ci/SyntheticManga.cbz` somewhere (the repo ignores 
 - `Resources/`: fonts, asset catalog, the panel-detector model (compiled by Xcode), privacy manifest.
 - `Tests/`: the `ChikaTests` unit-test bundle, hosted in the app.
 
-Comics are stored in `~/Library/Containers/com.chakra.comicreader/Data/Documents/Comics` (the app is
+Comics are stored in `~/Library/Containers/com.chakra.comicreader.n/Data/Documents/Comics` (the app is
 sandboxed; this is the same folder and bundle id the Catalyst app used, so its library and progress carry over).
 
 ## Reading modes

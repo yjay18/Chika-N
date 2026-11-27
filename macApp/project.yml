@@ -9,12 +9,14 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.2.1"
-    CURRENT_PROJECT_VERSION: "2"
-    # Ad hoc "Sign to Run Locally" so xcodebuild works without a team. For distribution set
-    # DEVELOPMENT_TEAM and CODE_SIGN_IDENTITY "Apple Development" (see README).
+    # Chika-N's own version line (the fork ships outside the App Store).
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # Ad hoc "Sign to Run Locally" so xcodebuild works without a team. Releases are re-signed with
+    # Developer ID and notarized at export (see macApp/README.md), which needs the hardened runtime.
     CODE_SIGN_IDENTITY: "-"
     CODE_SIGN_STYLE: Manual
+    ENABLE_HARDENED_RUNTIME: YES
 
 packages:
   ChikaCore:
@@ -30,6 +32,7 @@ packages:
 
 targets:
   Chika:
+    productName: Chika-N
     type: application
     platform: macOS
     sources:
@@ -52,7 +55,7 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: Chika
+        CFBundleDisplayName: Chika-N
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         # No encryption beyond the OS's, so App Store Connect uploads skip the export questionnaire.
@@ -95,9 +98,24 @@ targets:
                 - cb7
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.chakra.comicreader
+        PRODUCT_BUNDLE_IDENTIFIER: com.chakra.comicreader.n
+        PRODUCT_NAME: Chika-N
+        PRODUCT_MODULE_NAME: Chika
+        # ponytail: Apple Silicon only. Add an x86_64 slice and lipo if Intel support is needed.
+        ARCHS: arm64
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/../player/target/xcode/aarch64-apple-darwin/release
+        OTHER_LDFLAGS: $(inherited) -lchika_player -liconv
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/../player/include
         CODE_SIGN_ENTITLEMENTS: Chika.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    preBuildScripts:
+      - name: Build add-on player
+        basedOnDependencyAnalysis: false
+        script: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
+          cd "$SRCROOT/../player" && CARGO_HOME="$PWD/.cargo-home" CARGO_TARGET_DIR="$PWD/target/xcode" cargo build --release --lib --offline --target aarch64-apple-darwin
     # App Store export re-signs the app and extension but not SwiftPM resource bundles, so a
     # development-signed ZIPFoundation_ZIPFoundation.bundle fails processing (ITMS-90284). Left
     # unsigned, the bundle is sealed as plain resources by the target's own signature.
@@ -136,7 +154,7 @@ targets:
             QLThumbnailMinimumDimension: 0
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.chakra.comicreader.thumbnails
+        PRODUCT_BUNDLE_IDENTIFIER: com.chakra.comicreader.n.thumbnails
         CODE_SIGN_ENTITLEMENTS: Thumbnails/Thumbnails.entitlements
     # App Store export re-signs the app and extension but not SwiftPM resource bundles, so a
     # development-signed ZIPFoundation_ZIPFoundation.bundle fails processing (ITMS-90284). Left
@@ -159,6 +177,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/../player/include
 
 schemes:
   Chika:

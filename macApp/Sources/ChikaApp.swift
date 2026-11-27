@@ -7,13 +7,18 @@ struct ChikaApp: App {
     // App-wide: one set of bookmarks and one folder watcher, shared by every window.
     @StateObject private var library = LibraryStore(keepsSession: !LibraryStore.hostingTests)
 
+    @StateObject private var addons = AddonStore()
+
     var body: some Scene {
-        WindowGroup("Chika", id: "library") { LibraryView().environmentObject(settings).environmentObject(readers).environmentObject(library) }
+        // Browse is a screen of this window (AddonStore.browsing), not a window of its own.
+        WindowGroup("Chika", id: "library") {
+            LibraryView().environmentObject(settings).environmentObject(readers).environmentObject(library).environmentObject(addons)
+        }
             .defaultSize(width: 1000, height: 740)
             // Opened files and folders go to the open library window (LibraryView prefers them);
             // only this group may make a window for one, and only when no library window is open.
             .handlesExternalEvents(matching: ["*"])
-            .commands { ChikaCommands(library: library, settings: settings) }
+            .commands { ChikaCommands(library: library, settings: settings, addons: addons) }
         WindowGroup("Reader", id: "reader", for: URL.self) { $url in
             if let url { ReaderView(comicURL: url).environmentObject(settings).environmentObject(readers).environmentObject(library) }
         }
@@ -54,6 +59,7 @@ struct ReaderCommands {
 struct ChikaCommands: Commands {
     let library: LibraryStore
     let settings: ChikaSettings
+    let addons: AddonStore
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.libraryPicker) private var picker
     @FocusedValue(\.reader) private var reader
@@ -61,15 +67,12 @@ struct ChikaCommands: Commands {
     var body: some Commands {
         // The app assumes one library window: ⌘N brings it forward, or opens it once closed.
         CommandGroup(replacing: .newItem) {
-            Button("Show Library") {
-                if let window = LibraryView.window.value, window.isVisible || window.isMiniaturized {
-                    window.makeKeyAndOrderFront(nil)
-                } else {
-                    openWindow(id: "library")
-                }
-            }
+            Button("Show Library") { addons.browsing = false; LibraryView.show(openWindow) }
             .keyboardShortcut("n")
             Divider()
+            Button("Browse Sources") { addons.browsing = true; LibraryView.show(openWindow) }
+                .keyboardShortcut("b")
+
             Button("Import Comics…") { picker?(.importCopies) }
                 .keyboardShortcut("o")
                 .disabled(picker == nil)
