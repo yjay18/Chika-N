@@ -14,8 +14,8 @@ settings:
     # App Store versioning: CI overrides these per release (see release-ios workflow); the
     # defaults keep local archives valid. CURRENT_PROJECT_VERSION must increase monotonically
     # per App Store Connect upload.
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "3"
     # Automatic signing. Set your Apple Developer Team ID here (Xcode → Settings → Accounts),
     # or override with xcodebuild DEVELOPMENT_TEAM=XXXXXXXXXX for CI/App Store archives.
     CODE_SIGN_STYLE: Automatic

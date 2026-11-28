@@ -12,7 +12,6 @@ struct OpenComic: Identifiable {
 struct LibraryView: View {
     @EnvironmentObject private var settings: ChikaSettings
     @EnvironmentObject private var library: LibraryStore
-    @StateObject private var releaseCheck = ReleaseCheck()
     @State private var showBrowse = false
     @State private var showPicker = false
     @State private var showMenu = false
@@ -46,7 +45,6 @@ struct LibraryView: View {
 
                 VStack(spacing: 0) {
                     header
-                    releaseBanner
                     content
                 }
             }
@@ -62,7 +60,6 @@ struct LibraryView: View {
             .fullScreenCover(isPresented: $showBrowse, onDismiss: reloadProgress) {
                 BrowseView()
             }
-            .task { await releaseCheck.check() }
             .fileImporter(
                 isPresented: $showPicker,
                 allowedContentTypes: LibraryStore.importableTypes,
@@ -163,22 +160,6 @@ struct LibraryView: View {
         .padding(.horizontal, 18)
         .padding(.top, 40)
         .padding(.bottom, 6)
-    }
-
-    @ViewBuilder private var releaseBanner: some View {
-        if let release = releaseCheck.available {
-            HStack {
-                Text("Chika-N \(release.version) is out").font(.archivo(13, weight: 800))
-                Spacer()
-                Link("Download", destination: release.html_url).foregroundStyle(Chika.ochre)
-                Button { releaseCheck.dismiss() } label: { Image(systemName: "xmark") }
-                    .accessibilityLabel("Dismiss update")
-            }
-            .padding(10)
-            .foregroundStyle(Chika.cream)
-            .background(Chika.inkSoft, in: RoundedCornerShape(cornerRadius: 4))
-            .padding(.horizontal, 18)
-        }
     }
 
     // Grid of comic cards followed by the "LOAD COMIC" tile, matching Android's single grid (the
