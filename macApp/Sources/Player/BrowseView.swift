@@ -2,10 +2,8 @@ import SwiftUI
 
 struct BrowseView: View {
 
+    var backToStore: (() -> Void)? = nil
     @EnvironmentObject private var addons: AddonStore
-    @EnvironmentObject private var library: LibraryStore
-    @EnvironmentObject private var settings: ChikaSettings
-    @Environment(\.openWindow) private var openWindow
     @State private var listing: Data?
     @State private var results: [PlayerManga] = []
     @State private var hasNext = false
@@ -48,6 +46,11 @@ struct BrowseView: View {
                 .accessibilityLabel("Back to library")
                 .help("Back to the library (⌘N)")
                 Spacer()
+                if let backToStore {
+                    Button("Back to store", action: backToStore)
+                        .buttonStyle(BrowseButton(color: Chika.ochre))
+                        .help("Return to the manga store")
+                }
                 OchreBadge(text: "Browse")
             }
             .padding(.horizontal, 28).padding(.vertical, 22)
@@ -261,7 +264,7 @@ struct BrowseView: View {
                     if !detailLoading, chapters.isEmpty, error == nil { Text("No chapters available.") }
                     LazyVStack(spacing: 6) {
                         ForEach(chapters, id: \.fields.key) { chapter in
-                            chapterRow(chapter, manga: manga, addon: addon)
+                            ChapterRow(chapter: chapter, manga: manga, addon: addon, error: $error)
                         }
                     }
                 }
@@ -270,11 +273,25 @@ struct BrowseView: View {
         }
     }
 
-    private func chapterRow(_ chapter: PlayerChapter, manga: PlayerManga, addon: InstalledAddon) -> some View {
+}
+
+struct ChapterRow: View {
+    @EnvironmentObject private var addons: AddonStore
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var settings: ChikaSettings
+    @Environment(\.openWindow) private var openWindow
+    let chapter: PlayerChapter
+    let manga: PlayerManga
+    let addon: InstalledAddon
+    @Binding var error: String?
+    var onRead: () -> Void = {}
+
+    var body: some View {
         let item = chapter.fields
         let number = item.chapter_number.map { "Ch " + $0.formatted(.number.grouping(.never)) }
         let date = item.date_uploaded.map { Date(timeIntervalSince1970: Double($0)).formatted(date: .abbreviated, time: .omitted) }
-        let title = [number, item.title, date, item.language].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let groups = item.scanlators?.joined(separator: ", ")   // tells apart one chapter from two groups
+        let title = [number, item.title, groups, date, item.language].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         let id = addons.chapterID(source: addon.id, manga: manga, chapter: chapter)
         return HStack {
             Text(title.isEmpty ? "Chapter" : title).font(.archivo(14))
@@ -283,7 +300,10 @@ struct BrowseView: View {
                 Label("Locked", systemImage: "lock.fill").foregroundStyle(Chika.creamMuted)
                     .help("This chapter is locked by the source")
             } else if let url = addons.libraryURL(for: id) {
-                Button("Read") { openWindow(id: "reader", value: url) }
+                Button("Read") {
+                    onRead()
+                    openWindow(id: "reader", value: url)
+                }
                     .buttonStyle(BrowseButton(color: Chika.ochre)).help("Open this chapter in the reader")
             } else if let progress = addons.downloads[id] {
                 HStack(spacing: 8) {
@@ -317,9 +337,28 @@ struct BrowseView: View {
     }
 }
 
-private struct BrowseCover: View {
-    let manga: PlayerManga
-    let client: PlayerClient
+struct BrowseCover: View {
+    let title: String
+    let url: String?
+    var site: String? = nil
+    let client: PlayerClient?
+    private static let directImages = NSCache<NSString, NSImage>()
+
+    init(manga: PlayerManga, client: PlayerClient) {
+        self.init(title: manga.fields.title, url: manga.fields.cover, client: client)
+    }
+
+    init(title: String, url: String?, site: String? = nil, client: PlayerClient?) {
+        self.title = title
+        self.url = url
+        self.site = site
+        self.client = client
+    }
+
+    private struct ImageRequest: Equatable {
+        let url, site: String?
+        let client: ObjectIdentifier?
+    }
     @State private var image: NSImage?
 
     var body: some View {
@@ -331,7 +370,7 @@ private struct BrowseCover: View {
                         Image(nsImage: image).resizable().scaledToFill()
                             .frame(width: geometry.size.width, height: geometry.size.height).clipped()
                     } else {
-                        GeneratedCover(title: manga.fields.title)
+                        GeneratedCover(title: title)
                     }
                 }
             }
@@ -339,11 +378,26 @@ private struct BrowseCover: View {
             .overlay(shape.stroke(Chika.ink, lineWidth: 2))
             .comicShadow(offset: 4, corner: 4)
             .accessibilityHidden(true)
-            .task(id: manga.fields.cover) {
+            .task(id: ImageRequest(url: url, site: site, client: client.map(ObjectIdentifier.init))) {
                 image = nil
-                guard let cover = manga.fields.cover, !cover.isEmpty,
-                      let data = try? await client.image(cover), !Task.isCancelled else { return }
-                image = NSImage(data: data)
+                guard let url, !url.isEmpty else { return }
+                if let client {
+                    guard let data = try? await client.image(url), !Task.isCancelled else { return }
+                    image = NSImage(data: data)
+                } else if site == nil {
+                    if let cached = Self.directImages.object(forKey: url as NSString) {
+                        image = cached
+                        return
+                    }
+                    guard let address = URL(string: url), address.scheme == "https" || address.scheme == "http",
+                          let (data, response) = try? await URLSession.shared.data(from: address),
+                          let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                          let loaded = NSImage(data: data), !Task.isCancelled else { return }
+                    Self.directImages.countLimit = 96
+                    Self.directImages.totalCostLimit = 16 * 1024 * 1024
+                    Self.directImages.setObject(loaded, forKey: url as NSString, cost: data.count)
+                    image = loaded
+                }
             }
     }
 }

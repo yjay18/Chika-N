@@ -20,6 +20,19 @@ pub fn sleep(_env: Caller<'_, HostState>, seconds: i32) {
     std::thread::sleep(std::time::Duration::from_secs(seconds.clamp(0, 60) as u64));
 }
 
-pub fn send_partial_result(_env: Caller<'_, HostState>, _value: i32) {
-    // leaving this function unimplemented for now since the test runner doesn't use partial results
+pub fn send_partial_result(mut env: Caller<'_, HostState>, value: i32) {
+    let payload = (|| {
+        let ptr = usize::try_from(value).ok()?;
+        let memory = crate::libs::memory(&env).ok()?;
+        let bytes = memory.data(&env).get(ptr..)?;
+        let len = i32::from_le_bytes(bytes.get(..4)?.try_into().ok()?);
+        let len = usize::try_from(len).ok()?;
+        Some(bytes.get(8..len)?.to_vec())
+    })();
+    if let Some(payload) = payload {
+        env.data_mut().partial_results.push(payload);
+    } else {
+        env.data_mut()
+            .write_stdout("error: invalid partial result pointer or length.\n");
+    }
 }

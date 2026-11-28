@@ -7,18 +7,22 @@ struct ChikaApp: App {
     // App-wide: one set of bookmarks and one folder watcher, shared by every window.
     @StateObject private var library = LibraryStore(keepsSession: !LibraryStore.hostingTests)
 
-    @StateObject private var addons = AddonStore()
+    @StateObject private var addons: AddonStore
+    @StateObject private var store: StoreModel
 
     @StateObject private var releases = ReleaseCheck()
 
     init() {
+        let addons = AddonStore()
+        _addons = StateObject(wrappedValue: addons)
+        _store = StateObject(wrappedValue: StoreModel(catalog: addons))
         BrowserHost.shared.register(presentChallenge: presentBrowserChallenge)
     }
 
     var body: some Scene {
         // Browse is a screen of this window (AddonStore.browsing), not a window of its own.
         WindowGroup("Chika", id: "library") {
-            LibraryView().environmentObject(settings).environmentObject(readers).environmentObject(library).environmentObject(addons).environmentObject(releases)
+            LibraryView().environmentObject(settings).environmentObject(readers).environmentObject(library).environmentObject(addons).environmentObject(store).environmentObject(releases)
                 .task { if !LibraryStore.hostingTests { await releases.check() } }
         }
             .defaultSize(width: 1000, height: 740)

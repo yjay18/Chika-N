@@ -50,7 +50,7 @@ struct LibraryView: View {
             settings.ground.ignoresSafeArea()
             Halftone(color: Chika.crimson, alpha: 0.035).ignoresSafeArea()
             if addons.browsing {
-                BrowseView()   // same window; its Chika logo comes back here
+                StoreView()
             } else {
                 VStack(spacing: 0) {
                     header

@@ -1,3 +1,5 @@
+pub mod anilist;
+pub mod store;
 mod cbz;
 mod ffi;
 mod host;
@@ -6,7 +8,8 @@ mod libs;
 mod package;
 mod wire;
 
-pub use aidoku::{Chapter, FilterValue, Listing, Manga, Viewer};
+use aidoku::HomePartialResult;
+pub use aidoku::{Chapter, FilterValue, HomeComponentValue, HomeLayout, Listing, Manga, Viewer};
 pub use package::{SourceInfo, SourceList, SourceListEntry};
 pub use wire::{MangaPageResult, Page, PageContent};
 
@@ -37,6 +40,7 @@ impl Source {
                 stdout: String::new(),
                 client: imports::net::client(jar.clone())?,
                 jar,
+                partial_results: Vec::new(),
                 network_error: None,
                 cloudflare: None,
                 interval: std::time::Duration::ZERO,
@@ -130,6 +134,7 @@ impl Source {
         args: impl WasmParams,
         descriptors: &[Rid],
     ) -> Result<T> {
+        self.store.data_mut().partial_results.clear();
         self.store.data_mut().network_error = None;
         self.store.data_mut().cloudflare = None;
         let result = (|| {
@@ -204,6 +209,50 @@ impl Source {
             (query, page, filters),
             &[query, filters],
         )
+    }
+
+    pub fn home(&mut self) -> Result<HomeLayout> {
+        ensure!(self.has("get_home"), "This add-on has no home page");
+        let mut layout: HomeLayout = self.call("get_home", (), &[])?;
+        let partials = std::mem::take(&mut self.store.data_mut().partial_results);
+        // Add-ons send their rows as partial results, then return either nothing or the bare
+        // layout. A returned layout keeps its rows; partial rows only fill the empty ones.
+        let returned = !layout.components.is_empty();
+        for payload in partials {
+            match postcard::from_bytes(&payload) {
+                Ok(HomePartialResult::Layout(partial)) if !returned => layout = partial,
+                Ok(HomePartialResult::Component(component)) => {
+                    match layout.components.iter_mut().find(|row| row.title == component.title) {
+                        Some(row) if !returned || is_empty_row(&row.value) => *row = component,
+                        Some(_) => {}
+                        None => layout.components.push(component),
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Some add-ons leave a row empty and name the listing that fills it.
+        for row in &mut layout.components {
+            let listing = match &row.value {
+                HomeComponentValue::Scroller { listing, .. }
+                | HomeComponentValue::MangaList { listing, .. }
+                | HomeComponentValue::MangaChapterList { listing, .. } => listing.clone(),
+                _ => None,
+            };
+            let Some(listing) = listing.filter(|_| is_empty_row(&row.value)) else { continue };
+            let Ok(page) = self.listing(&listing, 1) else { continue };
+            let entries = page.entries.into_iter().map(aidoku::Link::from).collect();
+            row.value = match &row.value {
+                HomeComponentValue::MangaList { ranking, page_size, .. } => HomeComponentValue::MangaList {
+                    ranking: *ranking,
+                    page_size: *page_size,
+                    entries,
+                    listing: Some(listing),
+                },
+                _ => HomeComponentValue::Scroller { entries, listing: Some(listing) },
+            };
+        }
+        Ok(layout)
     }
 
     pub fn listings(&mut self) -> Result<Vec<Listing>> {
@@ -381,6 +430,18 @@ fn original_image(bytes: Vec<u8>) -> Result<(Vec<u8>, &'static str)> {
     Ok((bytes, ext))
 }
 
+pub fn is_empty_row(value: &HomeComponentValue) -> bool {
+    match value {
+        HomeComponentValue::ImageScroller { links, .. } => links.is_empty(),
+        HomeComponentValue::BigScroller { entries, .. } => entries.is_empty(),
+        HomeComponentValue::Scroller { entries, .. } => entries.is_empty(),
+        HomeComponentValue::MangaList { entries, .. } => entries.is_empty(),
+        HomeComponentValue::MangaChapterList { entries, .. } => entries.is_empty(),
+        HomeComponentValue::Filters(items) => items.is_empty(),
+        HomeComponentValue::Links(links) => links.is_empty(),
+    }
+}
+
 fn decode_result<T: DeserializeOwned>(memory: &[u8], ptr: usize) -> Result<T> {
     let bytes = memory
         .get(ptr..)
@@ -407,6 +468,71 @@ fn decode_result<T: DeserializeOwned>(memory: &[u8], ptr: usize) -> Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_combines_partial_results() {
+        use aidoku::{HomeComponent, Link};
+        use std::io::{Cursor, Write};
+
+        fn encoded(payload: Vec<u8>) -> String {
+            let len = i32::try_from(payload.len() + 8).unwrap().to_le_bytes();
+            len.into_iter()
+                .chain(len)
+                .chain(payload)
+                .map(|byte| format!("\\{byte:02x}"))
+                .collect()
+        }
+
+        let popular = HomeComponent {
+            title: Some("Popular".into()),
+            ..Default::default()
+        };
+        let mut latest = HomeComponent {
+            title: Some("Latest".into()),
+            ..Default::default()
+        };
+        let layout = HomePartialResult::Layout(HomeLayout {
+            components: vec![popular.clone(), latest.clone()],
+        });
+        latest.value = HomeComponentValue::Scroller {
+            entries: vec![Link::from(Manga {
+                key: "example".into(),
+                title: "Example Manga".into(),
+                ..Default::default()
+            })],
+            listing: None,
+        };
+        let component = HomePartialResult::Component(latest.clone());
+        let wat = format!(
+            r#"(module
+                (import "env" "send_partial_result" (func $partial (param i32)))
+                (memory (export "memory") 1)
+                (data (i32.const 16) "{}")
+                (data (i32.const 1024) "{}")
+                (data (i32.const 2048) "{}")
+                (func (export "start"))
+                (func (export "free_result") (param i32))
+                (func (export "get_home") (result i32)
+                    i32.const 16 call $partial
+                    i32.const 1024 call $partial
+                    i32.const 2048))"#,
+            encoded(postcard::to_allocvec(&layout).unwrap()),
+            encoded(postcard::to_allocvec(&component).unwrap()),
+            encoded(postcard::to_allocvec(&HomeLayout::default()).unwrap())
+        );
+        let mut aix = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        aix.start_file("Payload/main.wasm", options).unwrap();
+        aix.write_all(wat.as_bytes()).unwrap();
+        aix.start_file("Payload/source.json", options).unwrap();
+        aix.write_all(br#"{"info":{"id":"test","name":"Home test","version":1}}"#)
+            .unwrap();
+
+        let mut source = Source::load(aix.finish().unwrap().into_inner()).unwrap();
+        let home = source.home().unwrap();
+        assert_eq!(home.components, [popular, latest]);
+        println!("{}", serde_json::to_string(&home.components[1]).unwrap());
+    }
 
     #[test]
     fn decodes_result_and_message() {

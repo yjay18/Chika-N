@@ -1,6 +1,8 @@
 > **Chika-N** is a fork of [Chika](https://github.com/batunii/chika) for Mac that can also browse and
 > download manga through Aidoku-format add-ons. It is not on any store. It comes with the Aidoku
-> community source list: pick the add-ons you want in Browse → Manage add-ons.
+> community source list. Its store fills itself from the add-ons you install (a starter set is one
+> click away), shows each series once with its info from AniList, and lets you switch between the
+> sites that carry it. See [player/STORE.md](player/STORE.md).
 >
 > **Download:** [Chika-N for Mac](https://github.com/yjay18/Chika-N/releases/latest) (Apple Silicon or Intel,
 > macOS 15 or later). The rest of this README is the original Chika's.

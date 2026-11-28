@@ -44,6 +44,38 @@ fn json(value: impl Serialize) -> Result<String> {
     Ok(serde_json::to_string(&value)?)
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn chika_store_build(
+    input_json: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut c_char {
+    boundary(error, || string(json(crate::store::build(&input(input_json)?)?)?))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chika_anilist_lookup(
+    cache_path: *const c_char,
+    titles_json: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut c_char {
+    boundary(error, || {
+        let path = input(cache_path)?;
+        let titles: Vec<String> = serde_json::from_str(&input(titles_json)?)?;
+        string(json(crate::anilist::lookup(Path::new(&path), &titles)?)?)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chika_store_match(
+    names_json: *const c_char,
+    page_json: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut c_char {
+    boundary(error, || {
+        string(json(crate::store::match_page(&input(names_json)?, &input(page_json)?)?)?)
+    })
+}
+
 fn call<T: Send + 'static>(
     source: *mut ChikaSource,
     f: impl FnOnce(&mut Source) -> Result<T> + Send + 'static,
@@ -147,6 +179,16 @@ pub extern "C" fn chika_source_listing(
         string(call(source, move |source| {
             json(source.listing(&listing, page)?)
         })?)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chika_source_home(
+    source: *mut ChikaSource,
+    error: *mut *mut c_char,
+) -> *mut c_char {
+    boundary(error, || {
+        string(call(source, |source| json(source.home()?))?)
     })
 }
 

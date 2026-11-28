@@ -32,6 +32,7 @@ pub struct HostState {
     pub stdout: String,
     pub jar: std::sync::Arc<reqwest::cookie::Jar>,
     pub client: reqwest::blocking::Client,
+    pub partial_results: Vec<Vec<u8>>,
     pub network_error: Option<String>,
     /// Set when a request ended on a Cloudflare check or block page; fails the add-on call.
     pub cloudflare: Option<String>,

@@ -1,11 +1,12 @@
 use anyhow::{Context, Result, bail, ensure};
-use chika_player::{Manga, Source, SourceList};
+use chika_player::{HomeComponentValue, Manga, Source, SourceList};
+use serde_json::{Value, json};
 use std::{
     env, fs,
     path::{Path, PathBuf},
 };
 
-const USAGE: &str = "Usage: chika-player [-v] info <addon.aix> | list <list-url> | install <list-url> <id> | search <id|addon.aix> <query> [--page N] | chapters <id|addon.aix> <manga-key> | download <id|addon.aix> <manga-key> <chapter-key> [--out DIR]";
+const USAGE: &str = "Usage: chika-player [-v] info <addon.aix> | home <addon.aix> [--json] | listing <addon.aix> <listing-id> | anilist <cache.json> <title>... | store <cache.json> <addon.aix>... | list <list-url> | install <list-url> <id> | search <id|addon.aix> <query> [--page N] | chapters <id|addon.aix> <manga-key> | download <id|addon.aix> <manga-key> <chapter-key> [--out DIR]";
 
 fn addons() -> Result<PathBuf> {
     if let Some(home) = env::var_os("CHIKA_N_HOME") {
@@ -55,6 +56,48 @@ fn with_source(
     result
 }
 
+fn store_command(cache: &str, paths: &[&str], verbose: bool) -> Result<()> {
+    ensure!(!paths.is_empty(), "{USAGE}");
+    let mut sites = Vec::new();
+    for path in paths {
+        with_source(path, verbose, |source| {
+            let home = if source.exports().iter().any(|name| name == "get_home") {
+                Some(source.home()?)
+            } else {
+                None
+            };
+            let mut lists = Vec::new();
+            if home.as_ref().is_none_or(|layout| {
+                layout.components.iter().all(|row| chika_player::is_empty_row(&row.value))
+            }) && let Some(listing) = source.listings()?.into_iter().next() {
+                lists.push(json!({"title":listing.name,"entries":source.listing(&listing, 1)?.entries}));
+            }
+            let info = source.info();
+            sites.push(json!({
+                "id":info.id,"name":info.name,"adult":info.content_rating == Some(2),
+                "home":home,"lists":lists
+            }));
+            Ok(())
+        })?;
+    }
+    let input = json!({"mode":"home","allow_adult":false,"anilist_cache":cache,"sites":sites});
+    let input = serde_json::to_string(&input)?;
+    let store = chika_player::store::build(&input)?;
+    let titles: Vec<String> = serde_json::from_value(store["lookup"].clone())?;
+    chika_player::anilist::lookup(Path::new(cache), &titles)?;
+    let store = chika_player::store::build(&input)?;
+    for shelf in store["shelves"].as_array().into_iter().flatten() {
+        println!("{}", shelf["title"].as_str().unwrap_or_default());
+        for item in shelf["items"].as_array().into_iter().flatten().take(10) {
+            println!("  {} [{} sites] ({})",
+                item["title"].as_str().unwrap_or_default(),
+                item["sources"].as_array().map_or(0, Vec::len),
+                item["id"].as_str().unwrap_or_default());
+        }
+    }
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let mut args: Vec<_> = env::args().skip(1).collect();
     let verbose = args.first().is_some_and(|arg| arg == "-v");
@@ -76,6 +119,59 @@ fn run() -> Result<()> {
             );
             Ok(())
         })?,
+        ["home", path] | ["home", path, "--json"] => with_source(path, verbose, |source| {
+            let layout = source.home()?;
+            if args.len() == 3 {
+                println!("{}", serde_json::to_string(&layout)?);
+            } else {
+                for component in layout.components {
+                    use HomeComponentValue::*;
+                    let (kind, count) = match component.value {
+                        ImageScroller { links, .. } => ("ImageScroller", links.len()),
+                        BigScroller { entries, .. } => ("BigScroller", entries.len()),
+                        Scroller { entries, .. } => ("Scroller", entries.len()),
+                        MangaList { entries, .. } => ("MangaList", entries.len()),
+                        MangaChapterList { entries, .. } => ("MangaChapterList", entries.len()),
+                        Filters(items) => ("Filters", items.len()),
+                        Links(links) => ("Links", links.len()),
+                    };
+                    println!(
+                        "{}\t{kind}\t{count}",
+                        cell(component.title.as_deref().unwrap_or_default())
+                    );
+                }
+            }
+            Ok(())
+        })?,
+        ["listing", path, id] => with_source(path, verbose, |source| {
+            let listing = source
+                .listings()?
+                .into_iter()
+                .find(|listing| listing.id == *id)
+                .with_context(|| format!("No listing {id}"))?;
+            for manga in source.listing(&listing, 1)?.entries {
+                println!("{}\t{}", cell(&manga.key), cell(&manga.title));
+            }
+            Ok(())
+        })?,
+        ["store", cache, paths @ ..] => store_command(cache, paths, verbose)?,
+        ["anilist", cache, raw @ ..] => {
+            ensure!(!raw.is_empty(), "{USAGE}");
+            let titles: Vec<String> = raw.iter().map(|title| (*title).to_owned()).collect();
+            let result = chika_player::anilist::lookup(Path::new(cache), &titles)?;
+            for title in titles {
+                let key = chika_player::store::normalize(&title);
+                match result["found"].get(&key) {
+                    None => println!("{title}: not looked up (limit)"),
+                    Some(Value::Null) => println!("{title}: no match"),
+                    Some(media) => {
+                        let name = media["title"]["english"].as_str().filter(|name| !name.trim().is_empty())
+                            .or_else(|| media["title"]["romaji"].as_str()).unwrap_or_default();
+                        println!("{title}: {} {name}", media["id"]);
+                    }
+                }
+            }
+        }
         ["list", url] => {
             for item in SourceList::fetch(url)?.sources {
                 println!(

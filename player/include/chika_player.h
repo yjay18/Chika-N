@@ -30,10 +30,14 @@ void chika_source_free(ChikaSource *source);
 char *chika_source_info(ChikaSource *s, char **error);
 char *chika_source_search(ChikaSource *s, const char *query, int32_t page, char **error);
 char *chika_source_listing(ChikaSource *s, const char *listing_json, int32_t page, char **error);
+char *chika_source_home(ChikaSource *s, char **error);
 char *chika_source_manga(ChikaSource *s, const char *manga_json, char **error);
 uint8_t *chika_source_image(ChikaSource *s, const char *url, size_t *len, char **error);
 void chika_bytes_free(uint8_t *bytes, size_t len);
 char *chika_source_download(ChikaSource *s, const char *manga_json, const char *chapter_json,
     const char *out_dir, void (*progress)(void *, int32_t, int32_t), void *ctx, char **error);
+char *chika_store_build(const char *input_json, char **error);
+char *chika_anilist_lookup(const char *cache_path, const char *titles_json, char **error);
+char *chika_store_match(const char *names_json, const char *page_json, char **error);
 void chika_string_free(char *s);
 #endif

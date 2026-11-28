@@ -22,6 +22,16 @@ xcodebuild -exportNotarizedApp -archivePath build/Chika-N.xcarchive -exportPath 
 ditto -c -k --keepParent build/notarized/Chika-N.app build/Chika-N-mac.zip
 ```
 
+## Store (Chika-N)
+
+Browse opens the store: rows of manga built on this Mac from the installed add-ons' front pages
+(or their first listing), merged across sites and filled in from AniList (`player/STORE.md` has the
+rules). With no add-ons installed it offers a starter set. Search looks through every installed
+site at once. A title page lists every site that carries the series in its Source menu, picks the
+one with the newest chapter, and keeps your place per series. Sites shows the old one-site browser.
+Site snapshots and the AniList cache live in `Library/Application Support/Chika-N/store` inside
+the container; sites refresh after 6 hours or with the refresh button.
+
 ## Generate, build, test, run
 
 ```sh

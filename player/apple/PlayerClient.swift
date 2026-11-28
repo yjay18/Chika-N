@@ -103,6 +103,10 @@ final class PlayerClient: @unchecked Sendable {
         try await perform { handle in Data(try Self.string { chika_source_info(handle, $0) }.utf8) }
     }
 
+    func home() async throws -> Data {
+        try await perform { handle in Data(try Self.string { chika_source_home(handle, $0) }.utf8) }
+    }
+
     func results(query: String, listing: Data?, page: Int32) async throws -> PlayerPage {
         try Task.checkCancellation()
         return try await perform { handle in
