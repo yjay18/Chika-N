@@ -11,7 +11,7 @@ use std::{
         Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Default, Deserialize, Serialize)]
@@ -160,6 +160,12 @@ fn query(titles: &[(&str, &str)]) -> Value {
 struct Limiter(VecDeque<Instant>);
 
 impl Limiter {
+    fn spacing_delay(&self, now: Instant) -> Duration {
+        self.0.back().map_or(Duration::ZERO, |sent| {
+            Duration::from_millis(2500).saturating_sub(now.duration_since(*sent))
+        })
+    }
+
     fn take(&mut self, now: Instant) -> bool {
         while self
             .0
@@ -203,6 +209,7 @@ fn lookup_with(
     titles: &[String],
     clock: impl Fn() -> (u64, Instant),
     limiter: &mut Limiter,
+    sleep: impl Fn(Duration),
     send: impl Fn(Value) -> Result<Response>,
 ) -> Result<Value> {
     let mut cache = Cache::read(path)?;
@@ -230,10 +237,19 @@ fn lookup_with(
     let mut changed = false;
     while let Some(batch) = queue.pop_front() {
         let (timestamp, instant) = clock();
-        if cache.retry_after.is_some_and(|until| until > timestamp) || !limiter.take(instant) {
+        if cache.retry_after.is_some_and(|until| until > timestamp) {
             break;
         }
-        match send(query(&batch)) {
+        let body = query(&batch);
+        let mut delay = limiter.spacing_delay(instant);
+        while !delay.is_zero() {
+            sleep(delay);
+            delay = limiter.spacing_delay(clock().1);
+        }
+        if !limiter.take(clock().1) {
+            break;
+        }
+        match send(body) {
             Err(_) => break,
             Ok(Response::Throttled(seconds)) => {
                 cache.retry_after = Some(clock().0.saturating_add(seconds));
@@ -289,6 +305,7 @@ pub fn lookup(path: &Path, titles: &[String]) -> Result<Value> {
         titles,
         || (now(), Instant::now()),
         &mut limiter,
+        std::thread::sleep,
         |body| {
             let response = client
                 .post("https://graphql.anilist.co")
@@ -411,12 +428,15 @@ mod tests {
         let calls = Cell::new(0);
         let timestamp = 1000;
         let instant = Instant::now();
-        let clock = || (timestamp, instant);
+        let elapsed = Cell::new(Duration::ZERO);
+        let clock = || (timestamp, instant + elapsed.get());
+        let sleep = |delay| elapsed.set(elapsed.get() + delay);
         let mut limiter = Limiter::default();
         let titles = ["First".to_string(), "Second".to_string()];
-        let result = lookup_with(&path, &titles, clock, &mut limiter, |body| {
+        let result = lookup_with(&path, &titles, clock, &mut limiter, sleep, |body| {
             let call = calls.get();
             calls.set(call + 1);
+            assert_eq!(elapsed.get(), Duration::from_millis(2500 * call));
             Ok(match call {
                 0 => {
                     assert_eq!(body["variables"]["s1"], "Second");
@@ -439,7 +459,7 @@ mod tests {
             json!({"found":{"first":null},"remaining":["Second"]})
         );
         assert_eq!(Cache::read(&path).unwrap().retry_after, Some(1045));
-        let cached = lookup_with(&path, &titles, clock, &mut limiter, |_| {
+        let cached = lookup_with(&path, &titles, clock, &mut limiter, sleep, |_| {
             panic!("sent during cooldown")
         })
         .unwrap();

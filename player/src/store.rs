@@ -174,6 +174,7 @@ struct Input {
     mode: String,
     allow_adult: bool,
     anilist_cache: Option<PathBuf>,
+    genre: Option<String>,
     sites: Vec<Site>,
 }
 
@@ -329,8 +330,21 @@ impl Series {
                 .as_array()
                 .into_iter()
                 .flatten()
+                .filter_map(Value::as_str)
+                .filter(|tag| !tag.trim().is_empty())
                 .take(8)
-                .cloned()
+                .map(|tag| {
+                    let name = tag.to_lowercase();
+                    let words: Vec<String> = name
+                        .split_whitespace()
+                        .map(|word| {
+                            let mut chars = word.chars();
+                            let initial: String = chars.next().unwrap().to_uppercase().collect();
+                            initial + chars.as_str()
+                        })
+                        .collect();
+                    json!(words.join(" "))
+                })
                 .collect()
         });
         let status = match media["status"].as_str() {
@@ -501,10 +515,11 @@ pub fn build(input: &str) -> Result<Value> {
             .unwrap_or_default()
     };
     let mut shelves = Vec::new();
+    let mut categories = Vec::new();
     let mut lookup = Vec::new();
     let mut seen = HashSet::new();
     let mut shelf = |id: &str, title: &str, items: RowItems| {
-        if items.is_empty() {
+        if items.is_empty() && id != "genre" {
             return;
         }
         let items: Vec<_> = items
@@ -554,45 +569,65 @@ pub fn build(input: &str) -> Result<Value> {
                 .total_cmp(&catalogue[a].popular_score)
                 .then(popularity(b).cmp(&popularity(a)))
         });
-        shelf("featured", "Featured", round_robin(&featured, &allowed, 12));
-        shelf(
-            "popular",
-            "Popular",
-            ranked(
-                ordered
-                    .iter()
-                    .copied()
-                    .filter(|&index| catalogue[index].popular_score > 0.0)
-                    .collect(),
-                40,
-            ),
-        );
-        shelf("latest", "New chapters", round_robin(&latest, &allowed, 40));
-        shelf("new", "New series", round_robin(&new, &allowed, 40));
-        let mut genres: HashMap<&str, Vec<usize>> = HashMap::new();
-        for index in ordered {
-            let mut seen = HashSet::new();
+        let mut genres: HashMap<String, (&str, Vec<usize>)> = HashMap::new();
+        for &index in &ordered {
             for genre in catalogue[index].card["genres"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .filter_map(Value::as_str)
+                .filter(|genre| !genre.is_empty())
             {
-                if seen.insert(genre) {
-                    genres.entry(genre).or_default().push(index);
+                let (_, items) = genres
+                    .entry(genre.to_lowercase())
+                    .or_insert((genre, Vec::new()));
+                if items.last() != Some(&index) {
+                    items.push(index);
                 }
             }
         }
-        let mut genres: Vec<_> = genres
-            .into_iter()
-            .filter(|(_, items)| items.len() >= 6)
-            .collect();
-        genres.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(b.0)));
-        for (genre, items) in genres.into_iter().take(6) {
-            shelf(&format!("genre:{genre}"), genre, ranked(items, 30));
+        let mut genres: Vec<_> = genres.into_iter().collect();
+        genres.sort_by(|a, b| b.1.1.len().cmp(&a.1.1.len()).then(a.0.cmp(&b.0)));
+        categories.extend(
+            genres
+                .iter()
+                .map(|(_, (name, items))| json!({"name": name, "count": items.len()})),
+        );
+
+        if let Some(genre) = &input.genre {
+            let key = genre.to_lowercase();
+            let items = genres
+                .into_iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, (_, items))| items)
+                .unwrap_or_default();
+            shelf("genre", genre, ranked(items, 200));
+        } else {
+            shelf("featured", "Featured", round_robin(&featured, &allowed, 12));
+            shelf(
+                "popular",
+                "Popular",
+                ranked(
+                    ordered
+                        .iter()
+                        .copied()
+                        .filter(|&index| catalogue[index].popular_score > 0.0)
+                        .collect(),
+                    40,
+                ),
+            );
+            shelf("latest", "New chapters", round_robin(&latest, &allowed, 40));
+            shelf("new", "New series", round_robin(&new, &allowed, 40));
+            for (_, (genre, items)) in genres
+                .into_iter()
+                .filter(|(_, (_, items))| items.len() >= 6)
+                .take(6)
+            {
+                shelf(&format!("genre:{genre}"), genre, ranked(items, 30));
+            }
         }
     }
-    Ok(json!({"shelves":shelves, "lookup":lookup}))
+    Ok(json!({"shelves":shelves, "lookup":lookup, "categories":categories}))
 }
 
 pub fn match_page(names: &str, page: &str) -> Result<Value> {
@@ -656,6 +691,58 @@ mod tests {
             .iter()
             .map(|item| item["title"].as_str().unwrap().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn categories_count_visible_series_once_and_sort_by_count_then_name() {
+        let mut input = json!({"mode":"home","allow_adult":false,"sites":[
+            site("a", false, vec![json!({"title":"Other","entries":[
+                {"title":"First","tags":["sci fi","SCI FI","zebra"]},
+                {"title":"Second","tags":["Sci Fi","action"]}
+            ]})]),
+            site("b", false, vec![row("Popular", &["First"])]),
+            site("adult", true, vec![json!({"title":"Other","entries":[{"title":"Hidden","tags":["hidden"]}]})])
+        ]});
+        let store = build(&input.to_string()).unwrap();
+        assert_eq!(
+            store["categories"],
+            json!([
+                {"name":"Sci Fi","count":2},{"name":"Action","count":1},{"name":"Zebra","count":1}
+            ])
+        );
+        input["mode"] = json!("search");
+        input["genre"] = json!("sci fi");
+        let store = build(&input.to_string()).unwrap();
+        assert_eq!(store["categories"], json!([]));
+        assert_eq!(store["shelves"][0]["id"], "results");
+    }
+
+    #[test]
+    fn genre_page_matches_case_insensitively_ranks_and_caps_items() {
+        let entries: Vec<_> = (0..202)
+            .map(|index| json!({"title":format!("Series {index}"),"tags":["ACTION"]}))
+            .collect();
+        let mut input = json!({"mode":"home","genre":"aCtIoN","allow_adult":false,"sites":[
+            site("a", false, vec![
+                json!({"title":"Other","entries":entries}),
+                row("Popular", &["Outside", "Series 201", "Series 200"])
+            ])
+        ]});
+        let store = build(&input.to_string()).unwrap();
+        let items = titles(&store, "genre");
+        assert_eq!(store["shelves"].as_array().unwrap().len(), 1);
+        assert_eq!(store["shelves"][0]["title"], "aCtIoN");
+        assert_eq!(items.len(), 200);
+        assert_eq!(&items[..3], ["Series 201", "Series 200", "Series 0"]);
+        assert_eq!(items.last().unwrap(), "Series 197");
+        assert_eq!(store["categories"], json!([{"name":"Action","count":202}]));
+
+        input["genre"] = json!("Unknown");
+        let store = build(&input.to_string()).unwrap();
+        assert_eq!(
+            store["shelves"],
+            json!([{"id":"genre","title":"Unknown","items":[]}])
+        );
     }
 
     #[test]

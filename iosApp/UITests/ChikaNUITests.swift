@@ -20,6 +20,15 @@ final class ChikaNUITests: XCTestCase {
         XCTAssertTrue(firstCard.waitForExistence(timeout: 240))
         capture("02-store", app)
 
+        let category = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "category-")).firstMatch
+        XCTAssertTrue(category.waitForExistence(timeout: 120))
+        category.tap()
+        XCTAssertTrue(app.buttons["genre-0"].waitForExistence(timeout: 30))
+        capture("02b-category", app)
+        let back = app.navigationBars.buttons.firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        back.tap()
+
         let search = app.textFields["storeSearch"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()

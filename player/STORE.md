@@ -40,15 +40,24 @@ Input:
 - `lists` holds plain rows of `Manga` (a listing page, or search results in search mode). It may be
   empty.
 - `adult` is true for an add-on rated 18+ in its source list.
+- `genre` (optional, home mode) asks for one category page instead of the shelves: the output then
+  has a single shelf `{"id": "genre", "title": "<genre>", "items": […]}` holding every series in
+  that genre (matched case-insensitively), sorted by popular score, then AniList popularity, at most
+  200.
 
 Output:
 
 ```json
 {
   "shelves": [ { "id": "popular", "title": "Popular", "items": [ <Series> ] } ],
-  "lookup": [ "raw site title", "…" ]
+  "lookup": [ "raw site title", "…" ],
+  "categories": [ { "name": "Action", "count": 42 } ]
 }
 ```
+
+`categories` lists every genre in the catalogue after the adult filter (AniList genres, else site
+tags title-cased, merged case-insensitively), most series first, then by name. It is empty in search
+mode. The apps show it as a row of chips; a chip opens that genre's page.
 
 `lookup` lists the site titles of series that have no AniList cache entry yet, most important first
 (the order of the shelves), at most 60. The app passes them to `chika_anilist_lookup`, then builds
@@ -190,7 +199,8 @@ AniList has no match.
   `:`, ` - ` or ` – ` when that part is at least 3 characters. Accept the best score of at least 0.9,
   ties going to higher popularity. Otherwise the title has no match.
 - **Limits:** AniList allows 30 requests a minute right now (90 normally) and has a burst limiter.
-  Send at most 20 requests in any 60 seconds, process-wide.
+  Send at most 20 requests in any 60 seconds, process-wide, and leave at least 2.5 seconds between
+  two requests: a quick run of requests trips the burst limiter and gets a 429.
   - On HTTP 429, store `retry_after` = now + the `Retry-After` header (60 when missing) and stop.
   - On a network error, stop and return what is done.
   - A GraphQL error on a batch retries its titles one at a time, within the limit. An error is

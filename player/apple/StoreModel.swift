@@ -1,6 +1,13 @@
 import Foundation
 import Combine
 
+struct StoreCategory: Decodable, Identifiable {
+    let name: String
+    let count: Int
+
+    var id: String { name }
+}
+
 struct StoreShelf: Decodable, Identifiable {
     let id, title: String
     let items: [StoreSeries]
@@ -34,6 +41,7 @@ struct StoreSourceRef: Decodable {
 final class StoreModel: ObservableObject {
     typealias Source = (addon: InstalledAddon, manga: PlayerManga)
 
+    @Published private(set) var categories: [StoreCategory] = []
     @Published private(set) var shelves: [StoreShelf] = []
     @Published private(set) var searchResults: [StoreSeries] = []
     @Published private(set) var loading = false
@@ -53,6 +61,7 @@ final class StoreModel: ObservableObject {
     private struct Output: Decodable {
         let shelves: [StoreShelf]
         let lookup: [String]
+        let categories: [StoreCategory]?
     }
 
     private let catalog: AddonCatalog
@@ -61,6 +70,7 @@ final class StoreModel: ObservableObject {
     private var snapshots: [String: [String: Any]] = [:]
     private var searchSnapshots: [String: [String: Any]] = [:]
     private var refreshTask: Task<Void, Never>?
+    private var enrichTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var installedRevision: [String] = []
 
@@ -90,16 +100,14 @@ final class StoreModel: ObservableObject {
             let (updates, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
             rebuild(search: false)
             signal.yield()
+            // AniList info keeps filling in after the sites are fetched; refresh() only waits for the sites.
+            enrichTask?.cancel()
+            enrichTask = Task { await self.enrich(search: false, updates: updates) }
             // A cancelled native request can finish in flight.
             await previous?.value
-            guard !Task.isCancelled else { return }
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    await self.fetchSnapshots(installed, force: force, signal: signal)
-                    signal.finish()
-                }
-                await enrich(search: false, updates: updates)
-            }
+            guard !Task.isCancelled else { signal.finish(); return }
+            await fetchSnapshots(installed, force: force, signal: signal)
+            signal.finish()
         }
         refreshTask = task
         await task.value
@@ -276,20 +284,32 @@ final class StoreModel: ObservableObject {
         entries.compactMap { try? JSONSerialization.jsonObject(with: $0) }
     }
 
-    @discardableResult
-    private func rebuild(search: Bool) -> [String] {
+    func genre(_ name: String) -> [StoreSeries] {
+        build(search: false, genre: name)?.shelves.flatMap(\.items) ?? []
+    }
+
+    private func build(search: Bool, genre: String? = nil) -> Output? {
         let rows = search ? searchSnapshots : snapshots
         let sites: [[String: Any]] = catalog.installed.compactMap { addon in
             guard let row = rows[addon.id] else { return nil }
             return ["id": addon.id, "name": addon.entry.name, "adult": addon.entry.contentRating == 2,
                     "home": row["home"] ?? NSNull(), "lists": row["lists"] ?? []]
         }
-        let input: [String: Any] = ["mode": search ? "search" : "home", "allow_adult": allowAdult,
+        var input: [String: Any] = ["mode": search ? "search" : "home", "allow_adult": allowAdult,
                                     "anilist_cache": cachePath, "sites": sites]
-        guard let data = try? JSONSerialization.data(withJSONObject: input),
-              let output = try? JSONDecoder().decode(Output.self, from: StoreEngine.build(data)) else { return [] }
+        if let genre { input["genre"] = genre }
+        guard let data = try? JSONSerialization.data(withJSONObject: input) else { return nil }
+        return try? JSONDecoder().decode(Output.self, from: StoreEngine.build(data))
+    }
+
+    @discardableResult
+    private func rebuild(search: Bool) -> [String] {
+        guard let output = build(search: search) else { return [] }
         if search { searchResults = output.shelves.flatMap(\.items) }
-        else { shelves = output.shelves }
+        else {
+            shelves = output.shelves
+            categories = output.categories ?? []
+        }
         return output.lookup
     }
 
@@ -298,7 +318,7 @@ final class StoreModel: ObservableObject {
         let clock = ContinuousClock()
         var nextLookup = clock.now
         var rounds = 0
-        while rounds < 5, !Task.isCancelled {
+        while rounds < 20, !Task.isCancelled {
             let titles = rebuild(search: search)
             if titles.isEmpty {
                 guard await events?.next() != nil else { return }
@@ -313,7 +333,7 @@ final class StoreModel: ObservableObject {
             _ = try? await StoreEngine.lookup(cachePath: cachePath, titles: Array(currentTitles.prefix(40)))
             guard !Task.isCancelled else { return }
             rebuild(search: search)
-            nextLookup = clock.now.advanced(by: .seconds(65))
+            nextLookup = clock.now.advanced(by: .seconds(30))
             rounds += 1
         }
     }

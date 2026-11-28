@@ -11,7 +11,6 @@ struct StoreView: View {
     @State private var managing = false
     @State private var installing = false
     @State private var startingFromEmpty = false
-    @State private var selection: StoreSeries?
     @State private var error: String?
 
     private let starterNames = ["Weeb Central", "MangaDex", "Asura Scans", "Flame Comics",
@@ -39,15 +38,6 @@ struct StoreView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(settings.ground.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(isPresented: Binding(
-                get: { selection != nil },
-                set: { if !$0 { selection = nil } }
-            )) {
-                if let selection {
-                    SeriesView(series: selection)
-                        .toolbar(.visible, for: .navigationBar)
-                }
-            }
         }
         .fullScreenCover(isPresented: $showingSites) {
             BrowseView(backLabel: "Back to store")
@@ -97,6 +87,9 @@ struct StoreView: View {
                     .accessibilityIdentifier("manageAddons")
             }
             BrowseSearch(prompt: "Search all sites", identifier: "storeSearch", text: $query)
+            if searchText.isEmpty, !addons.installed.isEmpty, !startingFromEmpty, !store.categories.isEmpty {
+                categories
+            }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
@@ -189,12 +182,7 @@ struct StoreView: View {
                         Text("No titles are available.").font(.archivo(15)).foregroundStyle(Chika.creamMuted)
                     }
                 } else if !pendingSearch {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 2),
-                              alignment: .leading, spacing: 20) {
-                        ForEach(Array(store.searchResults.enumerated()), id: \.element.id) { index, series in
-                            card(series, identifier: "result-\(index)")
-                        }
-                    }
+                    grid(store.searchResults, identifierPrefix: "result")
                     if store.searchResults.isEmpty, !store.searching {
                         Text("No manga found.").font(.archivo(15)).foregroundStyle(Chika.creamMuted)
                     }
@@ -206,8 +194,62 @@ struct StoreView: View {
         .scrollDismissesKeyboard(.immediately)
     }
 
+    private var categories: some View {
+        VStack(alignment: .leading, spacing: 8) {
+        KickerText("Categories")
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(store.categories) { category in
+                    NavigationLink {
+                        genrePage(category.name)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(category.name).font(.archivo(14, weight: 800))
+                            Text("\(category.count)").font(.archivo(12)).foregroundStyle(Chika.creamMuted)
+                        }
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .background(Chika.maroon, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("category-\(category.name)")
+                    .accessibilityValue(Text("\(category.count) titles"))
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        }
+    }
+
+    private func genrePage(_ name: String) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Text(name.uppercased()).font(.anton(34))
+                    .accessibilityAddTraits(.isHeader)
+                grid(store.genre(name), identifierPrefix: "genre")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+        }
+        .accessibilityIdentifier("categoryScroll")
+        .background(settings.ground.ignoresSafeArea())
+        .toolbar(.visible, for: .navigationBar)
+    }
+
+    private func grid(_ items: [StoreSeries], identifierPrefix: String) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 2),
+                  alignment: .leading, spacing: 20) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, series in
+                card(series, identifier: "\(identifierPrefix)-\(index)")
+            }
+        }
+    }
+
     private func card(_ series: StoreSeries, identifier: String) -> some View {
-        Button { selection = series } label: {
+        NavigationLink {
+            SeriesView(series: series)
+                .toolbar(.visible, for: .navigationBar)
+        } label: {
             VStack(alignment: .leading, spacing: 7) {
                 StoreCover(series: series)
                 Text(series.title).font(.archivo(15, weight: 800))

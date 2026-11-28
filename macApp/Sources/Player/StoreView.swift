@@ -8,6 +8,7 @@ struct StoreView: View {
     @State private var showingSites = false
     @State private var managing = false
     @State private var installing = false
+    @State private var category: String?
     @State private var selection: StoreSeries?
     @State private var error: String?
 
@@ -35,6 +36,8 @@ struct StoreView: View {
                             .id(selection.id)
                     } else if addons.installed.isEmpty || installing {
                         starterCard
+                    } else if let category {
+                        genrePage(category)
                     } else {
                         catalogue
                     }
@@ -80,7 +83,10 @@ struct StoreView: View {
             .accessibilityLabel("Back to library")
             .help("Back to the library (⌘N)")
             BrowseSearch(prompt: "Search all sites", text: $query)
-                .onChange(of: query) { _, _ in selection = nil }
+                .onChange(of: query) { _, _ in
+                    selection = nil
+                    category = nil
+                }
             Button("Sites") { showingSites = true }
                 .buttonStyle(BrowseButton(color: Chika.ochre))
                 .help("Browse individual sites")
@@ -161,6 +167,7 @@ struct StoreView: View {
                     .background(Chika.inkSoft, in: RoundedCornerShape(cornerRadius: 4))
                 }
                 if searchText.isEmpty {
+                    if !store.categories.isEmpty { categories }
                     ForEach(store.shelves) { shelf in
                         VStack(alignment: .leading, spacing: 8) {
                             KickerText(shelf.title)
@@ -176,16 +183,62 @@ struct StoreView: View {
                         Text("No titles are available.").font(.archivo(15)).foregroundStyle(Chika.creamMuted)
                     }
                 } else if !pendingSearch {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 138, maximum: 165), spacing: 16)],
-                              alignment: .leading, spacing: 20) {
-                        ForEach(store.searchResults) { card($0) }
-                    }
+                    grid(store.searchResults)
                     if store.searchResults.isEmpty, !store.searching {
                         Text("No manga found.").font(.archivo(15)).foregroundStyle(Chika.creamMuted)
                     }
                 }
             }
             .padding(24)
+        }
+    }
+
+    private var categories: some View {
+        VStack(alignment: .leading, spacing: 8) {
+        KickerText("Categories")
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(store.categories) { entry in
+                    Button { category = entry.name } label: {
+                        HStack(spacing: 6) {
+                            Text(entry.name).font(.archivo(14, weight: 800))
+                            Text("\(entry.count)").font(.archivo(12)).foregroundStyle(Chika.creamMuted)
+                        }
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(Chika.maroon, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("category-\(entry.name)")
+                    .help("Show every \(entry.name) title")
+                    .accessibilityValue(Text("\(entry.count) titles"))
+                }
+            }
+            .padding(5)
+        }
+        }
+    }
+
+    private func genrePage(_ name: String) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Button { category = nil } label: {
+                    Label("Back to store", systemImage: "chevron.left")
+                }
+                .buttonStyle(.plain)
+                Text(name.uppercased()).font(.anton(34))
+                grid(store.genre(name), identifierPrefix: "genre")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(24)
+        }
+    }
+
+    private func grid(_ items: [StoreSeries], identifierPrefix: String = "result") -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 138, maximum: 165), spacing: 16)],
+                  alignment: .leading, spacing: 20) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, series in
+                card(series).accessibilityIdentifier("\(identifierPrefix)-\(index)")
+            }
         }
     }
 

@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const USAGE: &str = "Usage: chika-player [-v] info <addon.aix> | home <addon.aix> [--json] | listing <addon.aix> <listing-id> | anilist <cache.json> <title>... | store <cache.json> <addon.aix>... | list <list-url> | install <list-url> <id> | search <id|addon.aix> <query> [--page N] | chapters <id|addon.aix> <manga-key> | download <id|addon.aix> <manga-key> <chapter-key> [--out DIR]";
+const USAGE: &str = "Usage: chika-player [-v] info <addon.aix> | home <addon.aix> [--json] | listing <addon.aix> <listing-id> | build <store-input.json> | anilist <cache.json> <title>... | store <cache.json> <addon.aix>... | list <list-url> | install <list-url> <id> | search <id|addon.aix> <query> [--page N] | chapters <id|addon.aix> <manga-key> | download <id|addon.aix> <manga-key> <chapter-key> [--out DIR]";
 
 fn addons() -> Result<PathBuf> {
     if let Some(home) = env::var_os("CHIKA_N_HOME") {
@@ -154,6 +154,13 @@ fn run() -> Result<()> {
             }
             Ok(())
         })?,
+        ["build", input] => {
+            let store = chika_player::store::build(&std::fs::read_to_string(input)?)?;
+            for shelf in store["shelves"].as_array().into_iter().flatten() {
+                println!("{}\t{}", cell(shelf["title"].as_str().unwrap_or_default()), shelf["items"].as_array().map_or(0, Vec::len));
+            }
+            println!("lookup\t{}", store["lookup"].as_array().map_or(0, Vec::len));
+        }
         ["store", cache, paths @ ..] => store_command(cache, paths, verbose)?,
         ["anilist", cache, raw @ ..] => {
             ensure!(!raw.is_empty(), "{USAGE}");
