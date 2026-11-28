@@ -137,7 +137,7 @@ the best position on any site, then AniList popularity.
 ### Merging
 
 A series key is `al:<id>` when the cache holds a match for the series' normalised site title, else
-`t:<normalised title>`. Entries with an empty normalised title are skipped. Entries with the same key merge into one
+`t:<normalised title>`. Entries with an empty normalised title, or marked "(Novel)" or "[Novel]", are skipped. Entries with the same key merge into one
 series. That is how "Demon Slayer"
 from one site and "Kimetsu no Yaiba" from another become one card.
 

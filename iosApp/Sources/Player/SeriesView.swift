@@ -3,6 +3,7 @@ import SwiftUI
 struct SeriesView: View {
     @EnvironmentObject private var addons: AddonStore
     @EnvironmentObject private var store: StoreModel
+    @EnvironmentObject private var library: LibraryStore
     let series: StoreSeries
     @EnvironmentObject private var settings: ChikaSettings
     @State private var openComic: OpenComic?
@@ -12,6 +13,9 @@ struct SeriesView: View {
     @State private var userPicked = false
     @State private var loading = true
     @State private var lastRead: Double?
+    @State private var expandedDescription = false
+    @State private var openingChapterID: String?
+    @State private var error: String?
 
     private struct Detail {
         let manga: PlayerManga
@@ -29,33 +33,22 @@ struct SeriesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 summary
+                primaryRead
+                sourcePicker
+                description
                 HStack {
-                    KickerText("Chapters")
+                    Text("CHAPTERS").font(.anton(20))
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier(activeDetail == nil ? "chaptersHeading" : "chaptersLoaded")
+                    if let count = activeDetail?.chapters.count {
+                        Text(count.formatted()).font(.archivo(13)).foregroundStyle(Chika.creamMuted)
+                    }
                     Spacer()
                     if loading {
-                        ProgressView().controlSize(.small).accessibilityLabel("Loading sources")
-                    }
-                    if !sources.isEmpty {
-                        Menu {
-                            ForEach(sources, id: \.addon.id) { source in
-                                Button(sourceLabel(source)) {
-                                    selectedID = source.addon.id
-                                    userPicked = true
-                                }
-                                .accessibilityIdentifier("source-\(source.addon.id)")
-                            }
-                        } label: {
-                            Label(activeSource.map { sourceLabel($0) } ?? "Source", systemImage: "books.vertical")
-                                .font(.archivo(13, weight: 800))
-                                .lineLimit(1)
-                                .frame(minHeight: 44)
-                        }
-                        .accessibilityLabel("Source")
-                        .accessibilityIdentifier("sourceMenu")
+                        ProgressView().controlSize(.small).tint(Chika.cream).accessibilityLabel("Loading sources")
                     }
                 }
+                if let error { BrowseError(message: error) }
                 if let activeSource, let activeDetail {
                     chapterList(activeDetail, addon: activeSource.addon)
                         .id(activeSource.addon.id)
@@ -66,7 +59,7 @@ struct SeriesView: View {
             .padding(18)
         }
         .accessibilityIdentifier("seriesScroll")
-        .background(settings.ground.ignoresSafeArea())
+        .background(StoreBackdrop(ground: settings.ground))
         .foregroundStyle(Chika.cream)
         .tint(Chika.ochre)
         .navigationTitle("Series")
@@ -84,35 +77,130 @@ struct SeriesView: View {
     private var summary: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 16) {
-                StoreCover(series: series).frame(width: 112)
+                StoreCover(series: series).frame(width: 128)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(series.title.uppercased()).font(.anton(29))
+                    Text(series.title.uppercased()).font(.anton(28))
                         .accessibilityAddTraits(.isHeader)
-                    ForEach(Array(series.names.filter { $0 != series.title }.prefix(2).enumerated()), id: \.offset) { _, name in
-                        Text(name).font(.archivo(14)).foregroundStyle(Chika.creamMuted)
+                    if let name = series.names.first(where: { $0 != series.title }) {
+                        Text(name).font(.archivo(13)).foregroundStyle(Chika.creamMuted)
                     }
-                    KickerText([series.status, series.score.map { "\($0)%" }, series.year.map { String($0) }]
-                        .compactMap { $0 }.joined(separator: " · "), color: Chika.ochre)
+                    if !series.storeMetadata.isEmpty {
+                        KickerText(series.storeMetadata, color: Chika.ochre)
+                    }
+
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if !series.genres.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack {
-                        ForEach(Array(series.genres.enumerated()), id: \.offset) { _, genre in
-                            Text(genre).font(.archivo(11)).padding(7)
-                                .background(Chika.maroon, in: Capsule())
-                        }
+            if !series.genres.isEmpty { StoreGenres(genres: Array(series.genres.prefix(4))) }
+        }
+    }
+
+    private var nextChapter: PlayerChapter? {
+        activeDetail?.chapters
+            .filter { chapter in
+                guard !chapter.fields.locked, let number = chapter.fields.chapter_number else { return false }
+                return lastRead.map { number > $0 } ?? true
+            }
+            .min { ($0.fields.chapter_number ?? 0) < ($1.fields.chapter_number ?? 0) }
+    }
+
+    private var primaryRead: some View {
+        let chapter = nextChapter
+        let chapterID: String? = chapter.flatMap { chapter in
+            guard let activeSource, let activeDetail else { return nil }
+            return addons.chapterID(source: activeSource.addon.id, manga: activeDetail.manga, chapter: chapter)
+        }
+        let progress = (openingChapterID ?? chapterID).flatMap { addons.downloads[$0] }
+        let number = chapter?.fields.chapter_number?.formatted(.number.grouping(.never))
+        let action = lastRead == nil ? "START READING" : "CONTINUE"
+        let label = progress.map { "DOWNLOADING \($0)" }
+            ?? number.map { "\(action) · CH \($0)" }
+            ?? action
+        return Button {
+            guard let chapter, let activeSource, let activeDetail else { return }
+            let addon = activeSource.addon
+            let id = addons.chapterID(source: addon.id, manga: activeDetail.manga, chapter: chapter)
+            openingChapterID = id
+            error = nil
+            Task {
+                defer { openingChapterID = nil }
+                do {
+                    if addons.libraryURL(for: id, in: library) == nil {
+                        try await addons.download(chapter, manga: activeDetail.manga, addon: addon, library: library)
                     }
-                }
-                .scrollIndicators(.hidden)
+                    if let url = addons.libraryURL(for: id, in: library) {
+                        read(chapter, url: url)
+                    }
+                } catch { self.error = error.localizedDescription }
             }
-            if let description = series.description, !description.isEmpty {
-                DisclosureGroup("Description") {
-                    Text(description).font(.archivo(14)).foregroundStyle(Chika.creamMuted)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Text(label).font(.anton(18))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(Chika.cream)
+                .background(Chika.crimson, in: RoundedCornerShape(cornerRadius: 4))
+                .comicShadow(offset: 5, corner: 4)
+        }
+        .buttonStyle(.plain)
+        .disabled(chapter == nil || openingChapterID != nil || progress != nil)
+        .opacity(chapter == nil ? 0.5 : 1)
+        .accessibilityIdentifier("primaryRead")
+    }
+
+    @ViewBuilder
+    private var sourcePicker: some View {
+        if !sources.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                KickerText("Source")
+                if sources.count == 1, let source = sources.first {
+                    Text(sourceLabel(source)).font(.archivo(13, weight: 800))
+                } else {
+                    Menu {
+                        ForEach(sources, id: \.addon.id) { source in
+                            Button(sourceLabel(source)) {
+                                selectedID = source.addon.id
+                                userPicked = true
+                                error = nil
+                            }
+                            .accessibilityIdentifier("source-\(source.addon.id)")
+                        }
+                    } label: {
+                        Text((activeSource.map { sourceLabel($0) } ?? "Source") + " ▾")
+                            .font(.archivo(13, weight: 800))
+                            .padding(.horizontal, 12).frame(height: 34)
+                            .background(Chika.cream.opacity(0.10), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    .accessibilityLabel("Source")
+                    .accessibilityValue(activeSource.map { sourceLabel($0) } ?? "")
+                    .accessibilityIdentifier("sourceMenu")
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var description: some View {
+        if let description = series.description, !description.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(description).font(.archivo(14)).foregroundStyle(Chika.creamMuted)
+                    .lineLimit(expandedDescription ? nil : 4)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(expandedDescription ? "Less" : "More") { expandedDescription.toggle() }
+                    .buttonStyle(.plain).font(.archivo(13, weight: 800)).foregroundStyle(Chika.ochre)
+            }
+        }
+    }
+
+    private func read(_ chapter: PlayerChapter, url: URL) {
+        openComic = OpenComic(url: url)
+        markRead(chapter)
+    }
+
+    private func markRead(_ chapter: PlayerChapter) {
+        if let number = chapter.fields.chapter_number {
+            store.markRead(series, chapter: number)
+            lastRead = number
         }
     }
 
@@ -123,18 +211,12 @@ struct SeriesView: View {
         } else if detail.chapters.isEmpty {
             Text("No chapters available.").font(.archivo(14))
         }
-        if let lastRead,
-           let next = detail.chapters.compactMap(\.fields.chapter_number).filter({ $0 > lastRead }).min() {
-            KickerText("Next up: Ch \(next.formatted(.number.grouping(.never)))", color: Chika.ochre)
-        }
-        LazyVStack(spacing: 6) {
+        let nextKey = lastRead == nil ? nil : nextChapter?.fields.key
+        LazyVStack(spacing: 0) {
             ForEach(detail.chapters, id: \.fields.key) { chapter in
-                ChapterRow(chapter: chapter, manga: detail.manga, addon: addon) { url in
-                    openComic = OpenComic(url: url)
-                    if let number = chapter.fields.chapter_number {
-                        store.markRead(series, chapter: number)
-                        lastRead = number
-                    }
+                ChapterRow(chapter: chapter, manga: detail.manga, addon: addon,
+                           isNext: chapter.fields.key == nextKey) { url in
+                    read(chapter, url: url)
                 }
             }
         }

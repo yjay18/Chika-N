@@ -8,6 +8,8 @@ struct StoreView: View {
     @State private var showingSites = false
     @State private var managing = false
     @State private var installing = false
+    @EnvironmentObject private var settings: ChikaSettings
+    @State private var shelfPage: StoreShelf?
     @State private var category: String?
     @State private var selection: StoreSeries?
     @State private var error: String?
@@ -31,6 +33,7 @@ struct StoreView: View {
                 VStack(spacing: 0) {
                     header
                     Rectangle().fill(Chika.cream.opacity(0.12)).frame(height: 1)
+                    storeBadge.padding(.horizontal, 28).padding(.top, 12)
                     if let selection {
                         SeriesView(series: selection) { self.selection = nil }
                             .id(selection.id)
@@ -38,13 +41,17 @@ struct StoreView: View {
                         starterCard
                     } else if let category {
                         genrePage(category)
+                    } else if let shelfPage {
+                        genrePage(shelfPage.title, shelf: shelfPage)
                     } else {
                         catalogue
                     }
                 }
             }
         }
-        .frame(minWidth: 740, minHeight: 520)
+        .frame(maxWidth: 1180)
+        .frame(minWidth: 740, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity)
+        .background(StoreBackdrop(ground: settings.ground))
         .foregroundStyle(Chika.cream)
         .preferredColorScheme(.dark)
         .tint(Chika.ochre)
@@ -77,42 +84,88 @@ struct StoreView: View {
                     ChikaMark(size: 42)
                     ChikaWordmark()
                 }
-                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Back to library")
-            .help("Back to the library (⌘N)")
-            BrowseSearch(prompt: "Search all sites", text: $query)
+            .accessibilityIdentifier("browseBack")
+            .help("Back to library")
+            BrowseSearch(prompt: "Search all sites", identifier: "storeSearch", text: $query)
+                .frame(maxWidth: 420)
                 .onChange(of: query) { _, _ in
                     selection = nil
                     category = nil
+                    shelfPage = nil
                 }
-            Button("Sites") { showingSites = true }
-                .buttonStyle(BrowseButton(color: Chika.ochre))
-                .help("Browse individual sites")
-            Button("Manage add-ons") { managing = true }
-                .buttonStyle(BrowseButton())
-                .help("Add source lists and install, update or remove add-ons")
+            Spacer(minLength: 0)
+            Button {
+                Task { await store.refresh(force: true) }
+            } label: {
+                Group {
+                    if store.loading { ProgressView().controlSize(.small).tint(Chika.cream) }
+                    else { Image(systemName: "arrow.clockwise") }
+                }
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Refresh store")
+            .help("Refresh store")
+            .disabled(store.loading)
+            storeIcon("square.grid.2x2", label: "Sites", id: "sitesButton") { showingSites = true }
+            storeIcon("slider.horizontal.3", label: "Manage add-ons", id: "manageAddons") { managing = true }
         }
         .padding(.horizontal, 28).padding(.vertical, 22)
     }
 
+    private func storeIcon(_ icon: String, label: String, id: String = "", action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .frame(width: 36, height: 36)
+
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id.isEmpty ? label : id)
+        .help(label)
+    }
+
+    private var storeBadge: some View {
+        HStack {
+            OchreBadge(text: "Store")
+            Spacer()
+            Button { managing = true } label: {
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text("SOURCES").font(.archivo(7)).foregroundStyle(Chika.creamMuted)
+                    storeTag("\(addons.installed.count) SITES")
+                }
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
     private var starterCard: some View {
         VStack(spacing: 16) {
-            KickerText("Add-ons", color: Chika.ochre)
-            Text("CHOOSE YOUR SITES").font(.anton(36))
+            ZStack {
+                StarburstShape().fill(Chika.crimson).frame(width: 64, height: 64)
+                Image(systemName: "books.vertical").font(.system(size: 22, weight: .bold))
+            }
+            .accessibilityHidden(true)
+            Text("BUILD YOUR STORE").font(.anton(26))
             Text(starterNames.joined(separator: " · "))
-                .font(.archivo(15)).foregroundStyle(Chika.creamMuted)
+                .font(.archivo(13)).foregroundStyle(Chika.creamMuted)
                 .multilineTextAlignment(.center)
             if let error { BrowseError(message: error) }
             HStack {
                 if installing { ProgressView().controlSize(.small).accessibilityLabel("Installing starter sites") }
-                Button(installing ? "Adding sites…" : "Add these sites") { installStarter() }
-                .buttonStyle(BrowseButton(color: Chika.ochre))
-                .help("Install the available starter sites")
-                .disabled(installing)
-                Button("Choose add-ons") { managing = true }
+                Button(installing ? "Adding sites…" : "ADD THESE SITES") { installStarter() }
                     .buttonStyle(BrowseButton())
+                    .accessibilityIdentifier("addStarter")
+                    .help("Install the available starter sites")
+                    .disabled(installing)
+                Button { managing = true } label: { Text("CHOOSE ADD-ONS").storeChip() }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("chooseAddons")
                     .help("Choose individual add-ons to install")
                     .disabled(installing)
             }
@@ -120,7 +173,10 @@ struct StoreView: View {
         .padding(26)
         .frame(maxWidth: 520)
         .background(Chika.inkSoft, in: RoundedCornerShape(cornerRadius: 4))
-        .comicShadow(offset: 4, corner: 4)
+        .halftone(color: Chika.ochre, alpha: 0.10)
+        .clipShape(RoundedCornerShape(cornerRadius: 4))
+        .overlay(RoundedCornerShape(cornerRadius: 4)
+            .stroke(Chika.creamMuted, style: StrokeStyle(lineWidth: 3, dash: [14, 10])))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -137,19 +193,10 @@ struct StoreView: View {
     private var catalogue: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                HStack {
-                    KickerText(searchText.isEmpty ? "Store" : "Search results", color: Chika.ochre)
-                    Spacer()
-                    if store.loading || pendingSearch {
-                        ProgressView().controlSize(.small).accessibilityLabel(pendingSearch ? "Searching sites" : "Refreshing store")
-                    }
-                    Button {
-                        Task { await store.refresh(force: true) }
-                    } label: { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(BrowseButton(color: Chika.ochre))
-                        .accessibilityLabel("Refresh store")
-                        .help("Fetch the latest listings from all installed sites")
-                        .disabled(store.loading)
+                if pendingSearch {
+                    ProgressView().controlSize(.small).tint(Chika.cream)
+                        .accessibilityLabel(pendingSearch ? "Searching sites" : "Refreshing store")
+                        .frame(maxWidth: .infinity)
                 }
                 if let error { BrowseError(message: error) }
                 // Someone with only a site or two installed still gets the one-click starter set.
@@ -160,113 +207,193 @@ struct StoreView: View {
                         Spacer()
                         Button(installing ? "Adding sites…" : "Add them") { installStarter() }
                             .buttonStyle(BrowseButton(color: Chika.ochre))
+                            .accessibilityIdentifier("addMissingStarter")
                             .help("Install the starter sites you don't have yet")
                             .disabled(installing)
                     }
                     .padding(12)
-                    .background(Chika.inkSoft, in: RoundedCornerShape(cornerRadius: 4))
+                    .background(Chika.inkSoft)
+                    .overlay(alignment: .leading) { Chika.ochre.frame(width: 3) }
                 }
                 if searchText.isEmpty {
                     if !store.categories.isEmpty { categories }
-                    ForEach(store.shelves) { shelf in
-                        VStack(alignment: .leading, spacing: 8) {
-                            KickerText(shelf.title)
-                            ScrollView(.horizontal) {
-                                LazyHStack(alignment: .top, spacing: 16) {
-                                    ForEach(shelf.items) { card($0).frame(width: 150) }
-                                }
-                                .padding(5)
-                            }
-                        }
-                    }
+                    ForEach(store.shelves) { shelf in shelfSection(shelf) }
                     if store.shelves.isEmpty, !store.loading {
-                        Text("No titles are available.").font(.archivo(15)).foregroundStyle(Chika.creamMuted)
+                        Text("No titles are available.").font(.archivo(13)).foregroundStyle(Chika.creamMuted)
                     }
                 } else if !pendingSearch {
                     grid(store.searchResults)
                     if store.searchResults.isEmpty, !store.searching {
-                        Text("No manga found.").font(.archivo(15)).foregroundStyle(Chika.creamMuted)
+                        Text("No manga found.").font(.archivo(13)).foregroundStyle(Chika.creamMuted)
                     }
                 }
             }
-            .padding(24)
+            .padding(.horizontal, 28).padding(.vertical, 22)
         }
     }
 
     private var categories: some View {
         VStack(alignment: .leading, spacing: 8) {
-        KickerText("Categories")
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(store.categories) { entry in
-                    Button { category = entry.name } label: {
-                        HStack(spacing: 6) {
-                            Text(entry.name).font(.archivo(14, weight: 800))
-                            Text("\(entry.count)").font(.archivo(12)).foregroundStyle(Chika.creamMuted)
+            KickerText("Categories")
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(store.categories) { entry in
+                        Button { category = entry.name } label: {
+                            HStack(spacing: 6) {
+                                Text(entry.name).font(.archivo(13, weight: 800))
+                                Text("\(entry.count)").font(.archivo(11)).foregroundStyle(Chika.creamMuted)
+                            }
+                            .storeChip()
                         }
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(Chika.maroon, in: Capsule())
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("category-\(entry.name)")
+                        .help("Show every \(entry.name) title")
+                        .accessibilityValue(Text("\(entry.count) titles"))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("category-\(entry.name)")
-                    .help("Show every \(entry.name) title")
-                    .accessibilityValue(Text("\(entry.count) titles"))
                 }
+                .padding(5)
             }
-            .padding(5)
-        }
         }
     }
 
-    private func genrePage(_ name: String) -> some View {
+    private func genrePage(_ name: String, shelf: StoreShelf? = nil) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Button { category = nil } label: {
+                Button {
+                    category = nil
+                    shelfPage = nil
+                } label: {
                     Label("Back to store", systemImage: "chevron.left")
                 }
                 .buttonStyle(.plain)
                 Text(name.uppercased()).font(.anton(34))
-                grid(store.genre(name), identifierPrefix: "genre")
+                grid(shelf?.items ?? store.genre(name), identifierPrefix: shelf.map { "card-\($0.id)" } ?? "genre", shelfID: shelf?.id)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(24)
+            .padding(.horizontal, 28).padding(.vertical, 22)
         }
+        .accessibilityIdentifier(shelf == nil ? "categoryScroll" : "shelfPage")
     }
 
-    private func grid(_ items: [StoreSeries], identifierPrefix: String = "result") -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 138, maximum: 165), spacing: 16)],
+    private func grid(_ items: [StoreSeries], identifierPrefix: String = "result", shelfID: String? = nil) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 150), spacing: 16)],
                   alignment: .leading, spacing: 20) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, series in
-                card(series).accessibilityIdentifier("\(identifierPrefix)-\(index)")
+                card(series, identifier: "\(identifierPrefix)-\(index)", shelfID: shelfID, index: index)
             }
         }
     }
 
-    private func card(_ series: StoreSeries) -> some View {
-        Button { selection = series } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                StoreCover(series: series)
-                Text(series.title).font(.archivo(15, weight: 800))
-                    .lineLimit(2, reservesSpace: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                HStack {
-                    Text(series.subtitle ?? "").font(.archivo(12)).foregroundStyle(Chika.creamMuted).lineLimit(1)
-                    Spacer(minLength: 0)
-                    if series.sources.count > 1 {
-                        Text("\(series.sources.count) sites")
-                            .font(.archivo(11, weight: 800))
-                            .padding(.horizontal, 6).padding(.vertical, 3)
-                            .foregroundStyle(Chika.ink)
-                            .background(Chika.ochre, in: RoundedCornerShape(cornerRadius: 4))
-                    }
+    private func shelfSection(_ shelf: StoreShelf) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(shelf.title.uppercased()).font(.anton(26))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button { shelfPage = shelf } label: {
+                    Text("See all ›").font(.archivo(12)).foregroundStyle(Chika.ochre)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("See all \(shelf.title)")
+                .accessibilityIdentifier("seeAll-\(shelf.id)")
             }
-            .contentShape(Rectangle())
+            if shelf.id == "featured" {
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 16) {
+                        ForEach(Array(shelf.items.enumerated()), id: \.element.id) { index, series in
+                            card(series, identifier: "card-\(shelf.id)-\(index)", shelfID: shelf.id, index: index, featured: true)
+                        }
+                    }
+                    .scrollTargetLayout()
+                    .padding(.bottom, 5)
+                }
+                .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+                .scrollIndicators(.hidden)
+            } else {
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 16) {
+                        ForEach(Array(shelf.items.enumerated()), id: \.element.id) { index, series in
+                            card(series, identifier: "card-\(shelf.id)-\(index)", shelfID: shelf.id, index: index)
+                        }
+                    }
+                    .padding(.bottom, 5)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+    }
+
+    private func card(_ series: StoreSeries, identifier: String, shelfID: String? = nil,
+                      index: Int = 0, featured: Bool = false) -> some View {
+        Button { selection = series } label: {
+            if featured {
+                featuredPanel(series)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    StoreCover(series: series)
+                        .overlay(alignment: .topTrailing) { sitesTag(series).padding(6) }
+                        .overlay(alignment: .bottomLeading) {
+                            if shelfID == "popular" {
+                                Text("\(index + 1)").font(.anton(44))
+                                    .foregroundStyle(Chika.ochre)
+                                    .shadow(color: .black, radius: 0, x: 3, y: 3)
+                                    .padding(.leading, 3).offset(y: 6)
+                            } else if shelfID == "latest", let subtitle = series.subtitle {
+                                storeTag(subtitle.uppercased(), inverse: true).padding(6)
+                            }
+                        }
+                    Text(series.title.uppercased()).font(.archivo(12, weight: 800))
+                        .lineLimit(2)
+                        .padding(.top, 9)
+                    Text(series.subtitle ?? series.genres.first ?? "")
+                        .font(.archivo(9.5)).foregroundStyle(Chika.creamMuted)
+                        .lineLimit(1).padding(.top, 2)
+                }
+                .frame(width: 150, alignment: .leading)
+                .multilineTextAlignment(.leading)
+                .contentShape(Rectangle())
+            }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(series.title)
+        .accessibilityIdentifier(identifier)
         .help("View chapters and sources for \(series.title)")
     }
+
+    private func featuredPanel(_ series: StoreSeries) -> some View {
+        HStack(spacing: 14) {
+            StoreCover(series: series).frame(width: 134)
+            VStack(alignment: .leading, spacing: 7) {
+                KickerText(series.storeMetadata, color: Chika.ochre)
+                Text(series.title.uppercased()).font(.anton(28)).lineLimit(2)
+                if let description = series.description, !description.isEmpty {
+                    Text(description).font(.archivo(12)).foregroundStyle(Chika.creamMuted).lineLimit(3)
+                }
+                HStack(spacing: 8) {
+                    if !series.genres.isEmpty {
+                        StoreGenres(genres: Array(series.genres.prefix(2)))
+                    }
+                    sitesTag(series)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .multilineTextAlignment(.leading)
+        .padding(12)
+        .frame(width: 520, height: 230)
+        .background(Chika.inkSoft)
+        .halftone(color: Chika.ochre, alpha: 0.08)
+        .clipShape(RoundedCornerShape(cornerRadius: 4))
+        .overlay(RoundedCornerShape(cornerRadius: 4).stroke(Chika.ink, lineWidth: 3))
+        .comicShadow(offset: 5, corner: 4)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func sitesTag(_ series: StoreSeries) -> some View {
+        if series.sources.count > 1 { storeTag("\(series.sources.count) sites") }
+    }
+
 }
 
 private struct StoreCover: View {
@@ -284,7 +411,10 @@ private struct StoreCover: View {
 struct SeriesView: View {
     @EnvironmentObject private var addons: AddonStore
     @EnvironmentObject private var store: StoreModel
+    @EnvironmentObject private var library: LibraryStore
     let series: StoreSeries
+    @EnvironmentObject private var settings: ChikaSettings
+    @Environment(\.openWindow) private var openWindow
     let back: () -> Void
     @State private var sources: [StoreModel.Source] = []
     @State private var loaded: [String: Detail] = [:]
@@ -293,6 +423,8 @@ struct SeriesView: View {
     @State private var loading = true
     @State private var error: String?
     @State private var lastRead: Double?
+    @State private var expandedDescription = false
+    @State private var openingChapterID: String?
 
     private struct Detail {
         let manga: PlayerManga
@@ -304,6 +436,8 @@ struct SeriesView: View {
 
     private var activeSource: StoreModel.Source? { sources.first { $0.addon.id == selectedID } }
 
+    private var activeDetail: Detail? { selectedID.flatMap { loaded[$0] } }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Button(action: back) { Label("Back to store", systemImage: "chevron.left") }
@@ -313,25 +447,15 @@ struct SeriesView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     summary
                     HStack {
-                        KickerText("Chapters")
+                        Text("CHAPTERS").font(.anton(20))
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier(activeDetail == nil ? "chaptersHeading" : "chaptersLoaded")
+                        if let count = activeDetail?.chapters.count {
+                            Text(count.formatted()).font(.archivo(13)).foregroundStyle(Chika.creamMuted)
+                        }
                         Spacer()
-                        if loading { ProgressView().controlSize(.small).accessibilityLabel("Loading sources") }
-                        if !sources.isEmpty {
-                            Menu {
-                                ForEach(sources, id: \.addon.id) { source in
-                                    Button(sourceLabel(source)) {
-                                        selectedID = source.addon.id
-                                        userPicked = true
-                                        error = nil
-                                    }
-                                    .help("Show chapters from \(source.addon.entry.name)")
-                                }
-                            } label: {
-                                Label(activeSource.map { sourceLabel($0) } ?? "Source", systemImage: "books.vertical")
-                            }
-                            .accessibilityLabel("Source")
-                            .help("Choose a site for the chapter list")
-                            .fixedSize()
+                        if loading {
+                            ProgressView().controlSize(.small).tint(Chika.cream).accessibilityLabel("Loading sources")
                         }
                     }
                     if let error { BrowseError(message: error) }
@@ -341,10 +465,11 @@ struct SeriesView: View {
                         Text("No sources available.").font(.archivo(14))
                     }
                 }
-                .padding(5)
+                .padding(.bottom, 5)
             }
+            .accessibilityIdentifier("seriesScroll")
         }
-        .padding(24)
+        .padding(.horizontal, 28).padding(.vertical, 22)
         .task(id: series.id) {
             lastRead = store.lastRead(series)
             await loadSources()
@@ -352,32 +477,143 @@ struct SeriesView: View {
     }
 
     private var summary: some View {
-        HStack(alignment: .top, spacing: 22) {
-            StoreCover(series: series).frame(width: 154)
-            VStack(alignment: .leading, spacing: 10) {
-                Text(series.title.uppercased()).font(.anton(34))
-                ForEach(Array(series.names.filter { $0 != series.title }.prefix(2).enumerated()), id: \.offset) { _, name in
-                    Text(name).font(.archivo(14)).foregroundStyle(Chika.creamMuted)
-                }
-                KickerText([series.status, series.score.map { "\($0)%" }, series.year.map { String($0) }]
-                    .compactMap { $0 }.joined(separator: " · "), color: Chika.ochre)
-                if !series.genres.isEmpty {
-                    ScrollView(.horizontal) {
-                        HStack {
-                            ForEach(Array(series.genres.enumerated()), id: \.offset) { _, genre in
-                                Text(genre).font(.archivo(11)).padding(.horizontal, 8).padding(.vertical, 4)
-                                    .background(Chika.maroon, in: Capsule())
-                            }
-                        }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 16) {
+                StoreCover(series: series).frame(width: 180)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(series.title.uppercased()).font(.anton(40))
+                        .accessibilityAddTraits(.isHeader)
+                    if let name = series.names.first(where: { $0 != series.title }) {
+                        Text(name).font(.archivo(13)).foregroundStyle(Chika.creamMuted)
                     }
-                    .scrollIndicators(.hidden)
+                    if !series.storeMetadata.isEmpty {
+                        KickerText(series.storeMetadata, color: Chika.ochre)
+                    }
+                    if !series.genres.isEmpty { StoreGenres(genres: Array(series.genres.prefix(4))) }
+                    // On a wide window the actions and the summary sit beside the cover, not under it.
+                    description.padding(.top, 4)
+                    HStack(alignment: .center, spacing: 18) {
+                        primaryRead
+                        sourcePicker
+                    }
+                    .padding(.top, 6)
                 }
-                if let description = series.description {
-                    Text(description).font(.archivo(14)).foregroundStyle(Chika.creamMuted)
-                        .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+        }
+    }
+
+    private var nextChapter: PlayerChapter? {
+        activeDetail?.chapters
+            .filter { chapter in
+                guard !chapter.fields.locked, let number = chapter.fields.chapter_number else { return false }
+                return lastRead.map { number > $0 } ?? true
+            }
+            .min { ($0.fields.chapter_number ?? 0) < ($1.fields.chapter_number ?? 0) }
+    }
+
+    private var primaryRead: some View {
+        let chapter = nextChapter
+        let chapterID: String? = chapter.flatMap { chapter in
+            guard let activeSource, let activeDetail else { return nil }
+            return addons.chapterID(source: activeSource.addon.id, manga: activeDetail.manga, chapter: chapter)
+        }
+        let progress = (openingChapterID ?? chapterID).flatMap { addons.downloads[$0] }
+        let number = chapter?.fields.chapter_number?.formatted(.number.grouping(.never))
+        let action = lastRead == nil ? "START READING" : "CONTINUE"
+        let label = progress.map { "DOWNLOADING \($0)" }
+            ?? number.map { "\(action) · CH \($0)" }
+            ?? action
+        return Button {
+            guard let chapter, let activeSource, let activeDetail else { return }
+            let addon = activeSource.addon
+            let id = addons.chapterID(source: addon.id, manga: activeDetail.manga, chapter: chapter)
+            openingChapterID = id
+            error = nil
+            Task {
+                defer { openingChapterID = nil }
+                do {
+                    if addons.libraryURL(for: id) == nil {
+                        try await addons.download(chapter, manga: activeDetail.manga, addon: addon, library: library,
+                                                  defaultRTL: settings.defaultRightToLeft)
+                    }
+                    if let url = addons.libraryURL(for: id) {
+                        read(chapter, url: url)
+                    }
+                } catch { self.error = error.localizedDescription }
+            }
+        } label: {
+            Text(label).font(.anton(18))
+                .frame(minWidth: 320, maxWidth: 320, minHeight: 44)
+                .foregroundStyle(Chika.cream)
+                .background(Chika.crimson, in: RoundedCornerShape(cornerRadius: 4))
+                .comicShadow(offset: 5, corner: 4)
+        }
+        .buttonStyle(.plain)
+        .disabled(chapter == nil || openingChapterID != nil || progress != nil)
+        .opacity(chapter == nil ? 0.5 : 1)
+        .accessibilityIdentifier("primaryRead")
+    }
+
+    @ViewBuilder
+    private var sourcePicker: some View {
+        if !sources.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                KickerText("Source")
+                if sources.count == 1, let source = sources.first {
+                    Text(sourceLabel(source)).font(.archivo(13, weight: 800))
+                } else {
+                    Menu {
+                        ForEach(sources, id: \.addon.id) { source in
+                            Button(sourceLabel(source)) {
+                                selectedID = source.addon.id
+                                userPicked = true
+                                error = nil
+                            }
+                            .accessibilityIdentifier("source-\(source.addon.id)")
+                        }
+                    } label: {
+                        Text((activeSource.map { sourceLabel($0) } ?? "Source") + " ▾")
+                            .font(.archivo(13, weight: 800))
+                            .padding(.horizontal, 12).frame(height: 34)
+                            .background(Chika.cream.opacity(0.10), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Choose a site for the chapter list")
+                    .accessibilityLabel("Source")
+                    .accessibilityValue(activeSource.map { sourceLabel($0) } ?? "")
+                    .accessibilityIdentifier("sourceMenu")
                 }
             }
-            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private var description: some View {
+        if let description = series.description, !description.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(description).font(.archivo(14)).foregroundStyle(Chika.creamMuted)
+                    .lineLimit(expandedDescription ? nil : 4)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(expandedDescription ? "Less" : "More") { expandedDescription.toggle() }
+                    .buttonStyle(.plain).font(.archivo(13, weight: 800)).foregroundStyle(Chika.ochre)
+            }
+        }
+    }
+
+    private func read(_ chapter: PlayerChapter, url: URL) {
+        openWindow(id: "reader", value: url)
+        markRead(chapter)
+    }
+
+    private func markRead(_ chapter: PlayerChapter) {
+        if let number = chapter.fields.chapter_number {
+            store.markRead(series, chapter: number)
+            lastRead = number
         }
     }
 
@@ -388,17 +624,12 @@ struct SeriesView: View {
         } else if detail.chapters.isEmpty {
             Text("No chapters available.").font(.archivo(14))
         }
-        if let lastRead,
-           let next = detail.chapters.compactMap(\.fields.chapter_number).filter({ $0 > lastRead }).min() {
-            KickerText("Next up: Ch \(next.formatted(.number.grouping(.never)))", color: Chika.ochre)
-        }
-        LazyVStack(spacing: 6) {
+        let nextKey = lastRead == nil ? nil : nextChapter?.fields.key
+        LazyVStack(spacing: 0) {
             ForEach(detail.chapters, id: \.fields.key) { chapter in
-                ChapterRow(chapter: chapter, manga: detail.manga, addon: addon, error: $error) {
-                    if let number = chapter.fields.chapter_number {
-                        store.markRead(series, chapter: number)
-                        lastRead = number
-                    }
+                ChapterRow(chapter: chapter, manga: detail.manga, addon: addon, error: $error,
+                           isNext: chapter.fields.key == nextKey) {
+                    markRead(chapter)
                 }
             }
         }
@@ -456,5 +687,64 @@ struct SeriesView: View {
             if left.highestChapter != right.highestChapter { return left.highestChapter < right.highestChapter }
             return left.chapters.count < right.chapters.count
         }?.addon.id
+    }
+}
+
+struct StoreBackdrop: View {
+    let ground: Color
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            ground
+            Halftone(color: Chika.crimson, alpha: 0.05)
+            StarburstShape().fill(Chika.crimson.opacity(0.14))
+                .frame(width: 180, height: 180)
+                .padding(.top, 10)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    fileprivate func storeChip() -> some View {
+        padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(Chika.cream.opacity(0.10), in: Capsule())
+    }
+}
+
+struct StoreGenres: View {
+    let genres: [String]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            chips
+            ScrollView(.horizontal) { chips }.scrollIndicators(.hidden)
+        }
+    }
+
+    private var chips: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(genres.enumerated()), id: \.offset) { _, genre in
+                Text(genre).font(.archivo(13, weight: 800)).fixedSize().storeChip()
+            }
+        }
+    }
+}
+
+private func storeTag(_ title: String, inverse: Bool = false) -> some View {
+    Text(title)
+        .font(.archivo(9, weight: 800))
+        .foregroundStyle(inverse ? Chika.cream : Chika.ink)
+        .padding(.horizontal, 7).padding(.vertical, 4)
+        .background(inverse ? Chika.ink : Chika.ochre, in: RoundedCornerShape(cornerRadius: 3))
+}
+
+extension StoreSeries {
+    var storeMetadata: String {
+        [status == "Unknown" ? nil : status, score.map { "\($0)%" }, year.map { String($0) }]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ").uppercased()
     }
 }

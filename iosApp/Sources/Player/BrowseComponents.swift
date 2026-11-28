@@ -5,7 +5,6 @@ struct BrowseCover: View {
     let url: String?
     var site: String? = nil
     let client: PlayerClient?
-    private var aspectRatio: CGFloat { client == nil || site != nil ? 2.0 / 3.0 : 0.7 }
     private static let directImages = NSCache<NSString, UIImage>()
 
     init(manga: PlayerManga, client: PlayerClient) {
@@ -24,26 +23,33 @@ struct BrowseCover: View {
         let client: ObjectIdentifier?
     }
     @State private var image: UIImage?
+    @State private var finishedLoading = false
 
     var body: some View {
         let shape = RoundedCornerShape(cornerRadius: 4)
-        Color.clear.aspectRatio(aspectRatio, contentMode: .fit)
+        Color.clear.aspectRatio(0.7, contentMode: .fit)
             .overlay {
                 GeometryReader { geometry in
                     if let image {
                         Image(uiImage: image).resizable().scaledToFill()
                             .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                    } else if !finishedLoading, let url, !url.isEmpty {
+                        Chika.inkSoft.overlay { Halftone(color: Chika.crimson, alpha: 0.18) }
                     } else {
                         GeneratedCover(title: title)
                     }
                 }
             }
             .clipShape(shape)
-            .overlay(shape.stroke(Chika.ink, lineWidth: 2))
-            .comicShadow(offset: 4, corner: 4)
+            .overlay(shape.stroke(Chika.ink, lineWidth: 3))
+            .comicShadow(offset: 5, color: .black.opacity(0.70), corner: 4)
             .accessibilityHidden(true)
             .task(id: ImageRequest(url: url, site: site, client: client.map(ObjectIdentifier.init))) {
                 image = nil
+                finishedLoading = false
+                defer {
+                    if !Task.isCancelled { finishedLoading = true }
+                }
                 guard let url, !url.isEmpty else { return }
                 if let client {
                     guard let data = try? await client.image(url), !Task.isCancelled else { return }

@@ -461,8 +461,9 @@ pub fn build(input: &str) -> Result<Value> {
                     .as_str()
                     .ok_or_else(|| anyhow::anyhow!("Missing manga title"))?;
                 let key = normalize(title);
-                if key.is_empty() {
-                    continue; // a banner without a usable title
+                let lower = title.to_lowercase();
+                if key.is_empty() || lower.contains("(novel)") || lower.contains("[novel]") {
+                    continue; // a banner without a usable title, or a novel listed among manga
                 }
                 let cached = cache.get(&key, timestamp);
                 let id = cached

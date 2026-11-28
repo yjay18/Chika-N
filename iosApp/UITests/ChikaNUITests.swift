@@ -18,6 +18,7 @@ final class ChikaNUITests: XCTestCase {
 
         let firstCard = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "card-")).firstMatch
         XCTAssertTrue(firstCard.waitForExistence(timeout: 240))
+        Thread.sleep(forTimeInterval: 10)   // covers
         capture("02-store", app)
 
         let category = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "category-")).firstMatch
@@ -29,17 +30,32 @@ final class ChikaNUITests: XCTestCase {
         XCTAssertTrue(back.waitForExistence(timeout: 10))
         back.tap()
 
+        let store = app.scrollViews.firstMatch
+        store.swipeUp()
+        Thread.sleep(forTimeInterval: 3)
+        capture("02c-store-more", app)
+        store.swipeUp()
+        Thread.sleep(forTimeInterval: 3)
+        capture("02d-store-more", app)
+        for _ in 0..<4 { store.swipeDown() }
+
         let search = app.textFields["storeSearch"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
         search.typeText("lore olympus\n")
         let result = app.buttons["result-0"]
         XCTAssertTrue(result.waitForExistence(timeout: 60))
+        Thread.sleep(forTimeInterval: 5)   // the results settle as other sites answer
         capture("03-results", app)
-        result.tap()
-
+        // A tap can land while the grid is re-rendering; tap again if the title page didn't open.
         let chapters = app.staticTexts["chaptersLoaded"]
-        XCTAssertTrue(chapters.waitForExistence(timeout: 60))
+        for _ in 0..<3 where !chapters.exists {
+            if result.waitForExistence(timeout: 10), result.isHittable { result.tap() }
+            _ = chapters.waitForExistence(timeout: 40)
+        }
+        XCTAssertTrue(chapters.exists)
+        Thread.sleep(forTimeInterval: 3)
+        capture("03b-series-top", app)
         let scroll = app.scrollViews["seriesScroll"]
         let sourceMenu = app.buttons["sourceMenu"]
         XCTAssertTrue(sourceMenu.waitForExistence(timeout: 20))
