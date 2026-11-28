@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct BrowseView: View {
+    var backLabel = "Back to library"
 
     @EnvironmentObject private var addons: AddonStore
     @EnvironmentObject private var settings: ChikaSettings
@@ -36,7 +37,7 @@ struct BrowseView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Button { dismiss() } label: { ChikaWordmark() }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Back to library")
+                    .accessibilityLabel(backLabel)
                     .accessibilityIdentifier("browseBack")
                 OchreBadge(text: "Browse")
                 if let selected {

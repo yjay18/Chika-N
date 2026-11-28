@@ -1,20 +1,40 @@
 import SwiftUI
 
 struct BrowseCover: View {
-    let manga: PlayerManga
-    let client: PlayerClient
+    let title: String
+    let url: String?
+    var site: String? = nil
+    let client: PlayerClient?
+    private var aspectRatio: CGFloat { client == nil || site != nil ? 2.0 / 3.0 : 0.7 }
+    private static let directImages = NSCache<NSString, UIImage>()
+
+    init(manga: PlayerManga, client: PlayerClient) {
+        self.init(title: manga.fields.title, url: manga.fields.cover, client: client)
+    }
+
+    init(title: String, url: String?, site: String? = nil, client: PlayerClient?) {
+        self.title = title
+        self.url = url
+        self.site = site
+        self.client = client
+    }
+
+    private struct ImageRequest: Equatable {
+        let url, site: String?
+        let client: ObjectIdentifier?
+    }
     @State private var image: UIImage?
 
     var body: some View {
         let shape = RoundedCornerShape(cornerRadius: 4)
-        Color.clear.aspectRatio(0.7, contentMode: .fit)
+        Color.clear.aspectRatio(aspectRatio, contentMode: .fit)
             .overlay {
                 GeometryReader { geometry in
                     if let image {
                         Image(uiImage: image).resizable().scaledToFill()
                             .frame(width: geometry.size.width, height: geometry.size.height).clipped()
                     } else {
-                        GeneratedCover(title: manga.fields.title)
+                        GeneratedCover(title: title)
                     }
                 }
             }
@@ -22,11 +42,26 @@ struct BrowseCover: View {
             .overlay(shape.stroke(Chika.ink, lineWidth: 2))
             .comicShadow(offset: 4, corner: 4)
             .accessibilityHidden(true)
-            .task(id: manga.fields.cover) {
+            .task(id: ImageRequest(url: url, site: site, client: client.map(ObjectIdentifier.init))) {
                 image = nil
-                guard let cover = manga.fields.cover, !cover.isEmpty,
-                      let data = try? await client.image(cover), !Task.isCancelled else { return }
-                image = UIImage(data: data)
+                guard let url, !url.isEmpty else { return }
+                if let client {
+                    guard let data = try? await client.image(url), !Task.isCancelled else { return }
+                    image = UIImage(data: data)
+                } else if site == nil {
+                    if let cached = Self.directImages.object(forKey: url as NSString) {
+                        image = cached
+                        return
+                    }
+                    guard let address = URL(string: url), address.scheme == "https" || address.scheme == "http",
+                          let (data, response) = try? await URLSession.shared.data(from: address),
+                          let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                          let loaded = UIImage(data: data), !Task.isCancelled else { return }
+                    Self.directImages.countLimit = 96
+                    Self.directImages.totalCostLimit = 16 * 1024 * 1024
+                    Self.directImages.setObject(loaded, forKey: url as NSString, cost: data.count)
+                    image = loaded
+                }
             }
     }
 }

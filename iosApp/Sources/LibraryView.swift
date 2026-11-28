@@ -58,7 +58,7 @@ struct LibraryView: View {
                 MenuView().environmentObject(settings)
             }
             .fullScreenCover(isPresented: $showBrowse, onDismiss: reloadProgress) {
-                BrowseView()
+                StoreView()
             }
             .fileImporter(
                 isPresented: $showPicker,
