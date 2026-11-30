@@ -20,10 +20,13 @@ final class BrowserChallengeSheet: UIViewController, UIAdaptivePresentationContr
         sheet.view.backgroundColor = .systemBackground
 
         let message = UILabel()
-        message.text = "Checking \(host)… This site checks that a person is browsing. This closes by itself; tick the box if one appears."
+        message.text = "Tick the box below so Chika-N can load \(host). This closes by itself afterwards."
         message.font = .preferredFont(forTextStyle: .body)
         message.adjustsFontForContentSizeCategory = true
         message.numberOfLines = 0
+        message.accessibilityIdentifier = "browserCheck"
+        webView.alpha = 1
+        webView.isUserInteractionEnabled = true
         let stack = UIStackView(arrangedSubviews: [message, webView])
         stack.axis = .vertical
         stack.spacing = 12

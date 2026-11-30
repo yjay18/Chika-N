@@ -19,6 +19,7 @@ final class ChikaNUITests: XCTestCase {
         let firstCard = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "card-")).firstMatch
         XCTAssertTrue(firstCard.waitForExistence(timeout: 240))
         Thread.sleep(forTimeInterval: 10)   // covers
+        closeCheck(app, wait: 15)
         capture("02-store", app)
 
         let category = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "category-")).firstMatch
@@ -39,6 +40,7 @@ final class ChikaNUITests: XCTestCase {
         capture("02d-store-more", app)
         for _ in 0..<4 { store.swipeDown() }
 
+        closeCheck(app)
         let search = app.textFields["storeSearch"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
@@ -50,6 +52,7 @@ final class ChikaNUITests: XCTestCase {
         // A tap can land while the grid is re-rendering; tap again if the title page didn't open.
         let chapters = app.staticTexts["chaptersLoaded"]
         for _ in 0..<3 where !chapters.exists {
+            closeCheck(app)
             if result.waitForExistence(timeout: 10), result.isHittable { result.tap() }
             _ = chapters.waitForExistence(timeout: 40)
         }
@@ -81,6 +84,17 @@ final class ChikaNUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["readerBack"].waitForExistence(timeout: 20))
         capture("06-reader", app)
+    }
+
+    /// A live site may ask for a Cloudflare tick, which a test can't give: record the sheet, then close it.
+    private func closeCheck(_ app: XCUIApplication, wait: TimeInterval = 0) {
+        let check = app.staticTexts["browserCheck"]
+        guard check.waitForExistence(timeout: wait) else { return }
+        Thread.sleep(forTimeInterval: 3)
+        capture("check", app)
+        check.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        XCTAssertTrue(check.waitForNonExistence(timeout: 10))
     }
 
     private func capture(_ name: String, _ app: XCUIApplication) {

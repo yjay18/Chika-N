@@ -1,6 +1,9 @@
 import Foundation
 import WebKit
 import ChikaPlayerFFI
+#if os(iOS)
+import UIKit
+#endif
 
 @MainActor
 final class BrowserHost {
@@ -77,16 +80,34 @@ final class BrowserHost {
 
     private func solve(_ url: URL, userAgent: String) async -> String? {
         guard let host = url.host, let presenter else { return nil }
-        let view = WKWebView()
+        // The check runs hidden: most pass by themselves, and a hard block just fails. Only a site
+        // still waiting after a few seconds (a box to tick) gets a window. Don't let WebKit pause the
+        // hidden page meanwhile.
+        let configuration = WKWebViewConfiguration()
+        if #available(iOS 17.0, macOS 14.0, *) {
+            configuration.preferences.inactiveSchedulingPolicy = .none
+        }
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 560, height: 420), configuration: configuration)
         let navigation = Navigation()
         view.navigationDelegate = navigation
         view.customUserAgent = userAgent
+        #if os(iOS)
+        // iOS pauses a page whose view isn't in a window: wait in the app's window, invisible.
+        view.alpha = 0
+        view.isUserInteractionEnabled = false
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }?.keyWindow?.insertSubview(view, at: 0)
+        #endif
         var closed = false
-        let close = presenter(host, view) { closed = true }
+        var close: (() -> Void)?
+        let reveal = ContinuousClock.now + .seconds(6)
         func finish() {
             view.stopLoading()
-            if !closed { close() }
+            if !closed { close?() }
             closed = true
+            #if os(iOS)
+            if view.superview is UIWindow { view.removeFromSuperview() }
+            #endif
         }
         let timeout = Task { @MainActor in
             try? await Task.sleep(for: .seconds(90))
@@ -130,6 +151,14 @@ final class BrowserHost {
                    && !document.documentElement.innerHTML.includes('challenge-platform')
                    """) as? Bool, normal, !closed {
                 return cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+            }
+            // Still on the check page (not just a slow site) after a few seconds: it wants a tick.
+            if close == nil, ContinuousClock.now >= reveal,
+               let waiting = try? await view.evaluateJavaScript("""
+                   /^just a moment/i.test(document.title)
+                   || document.documentElement.innerHTML.includes('challenge-platform')
+                   """) as? Bool, waiting, !closed {
+                close = presenter(host, view) { closed = true }
             }
             try? await Task.sleep(for: .milliseconds(500))
         }

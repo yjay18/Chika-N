@@ -23,9 +23,9 @@ func presentBrowserChallenge(_ host: String, _ view: WKWebView,
     let delegate = BrowserChallengeDelegate(didClose)
     window.delegate = delegate
     window.isReleasedWhenClosed = false
-    window.title = "Checking \(host)…"
+    window.title = host
     window.contentView = NSHostingView(rootView: VStack(spacing: 0) {
-        Text("This site checks that a person is browsing. This closes by itself; tick the box if one appears.")
+        Text("Tick the box below so Chika-N can load \(host). This window closes by itself afterwards.")
             .font(.archivo(13))
             .foregroundStyle(Chika.cream)
             .padding(12)
@@ -34,8 +34,8 @@ func presentBrowserChallenge(_ host: String, _ view: WKWebView,
         ChallengeWebView(view: view)
     })
     window.center()
-    // The person may have to tick a box, so the window must be seen even if Chika-N is behind another
-    // app (and WebKit slows pages in hidden windows): float it to the front and bounce the Dock icon.
+    // Only shown when the site waits for a tick, so make sure it's seen even if Chika-N is behind
+    // another app: float it to the front and bounce the Dock icon.
     window.level = .floating
     window.orderFrontRegardless()
     window.makeKey()
