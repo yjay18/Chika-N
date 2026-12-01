@@ -14,8 +14,8 @@ struct StoreShelf: Decodable, Identifiable {
     let listing: String?
 }
 
-struct StoreSeries: Decodable, Identifiable {
-    struct Cover: Decodable, Equatable {
+struct StoreSeries: Codable, Identifiable {
+    struct Cover: Codable, Equatable {
         let url: String
         let site: String?
     }
@@ -30,7 +30,7 @@ struct StoreSeries: Decodable, Identifiable {
     let sources: [StoreSourceRef]
 }
 
-struct StoreSourceRef: Decodable {
+struct StoreSourceRef: Codable {
     let site, site_name, manga_json: String
     let chapter_json, subtitle: String?
 
