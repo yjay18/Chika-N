@@ -10,8 +10,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     # Chika-N's own version line (the fork ships outside the App Store).
-    MARKETING_VERSION: "0.2.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "3"
     # Ad hoc "Sign to Run Locally" so xcodebuild works without a team. Releases are re-signed with
     # Developer ID and notarized at export (see macApp/README.md), which needs the hardened runtime.
     CODE_SIGN_IDENTITY: "-"
