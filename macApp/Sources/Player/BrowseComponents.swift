@@ -8,6 +8,7 @@ struct ChapterRow: View {
     let chapter: PlayerChapter
     let manga: PlayerManga
     let addon: InstalledAddon
+    let series: StoreSeries
     @Binding var error: String?
     var isNext = false
     var onRead: () -> Void = {}
@@ -62,7 +63,7 @@ struct ChapterRow: View {
                         error = nil
                         Task {
                             do {
-                                try await addons.download(chapter, manga: manga, addon: addon, library: library,
+                                try await addons.download(chapter, manga: manga, addon: addon, series: series, library: library,
                                                           defaultRTL: settings.defaultRightToLeft)
                             } catch { self.error = error.localizedDescription }
                         }

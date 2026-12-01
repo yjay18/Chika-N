@@ -134,7 +134,7 @@ struct SeriesView: View {
                 defer { openingChapterID = nil }
                 do {
                     if addons.libraryURL(for: id, in: library) == nil {
-                        try await addons.download(chapter, manga: activeDetail.manga, addon: addon, library: library)
+                        try await addons.download(chapter, manga: activeDetail.manga, addon: addon, series: series, library: library)
                     }
                     if let url = addons.libraryURL(for: id, in: library) {
                         read(chapter, url: url)
@@ -222,7 +222,7 @@ struct SeriesView: View {
         let nextKey = lastRead == nil ? nil : nextChapter?.fields.key
         LazyVStack(spacing: 0) {
             ForEach(detail.chapters, id: \.fields.key) { chapter in
-                ChapterRow(chapter: chapter, manga: detail.manga, addon: addon,
+                ChapterRow(chapter: chapter, manga: detail.manga, addon: addon, series: series,
                            isNext: chapter.fields.key == nextKey) { url in
                     read(chapter, url: url)
                 }

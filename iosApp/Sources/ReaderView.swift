@@ -8,6 +8,30 @@ import ChikaShared
 /// camera is framed by the shared computePageDraw.
 struct ReaderView: View {
     let comicURL: URL
+    @State private var nextURL: URL?
+
+    var body: some View {
+        let url = nextURL ?? comicURL
+        ComicReader(comicURL: url, openNext: { nextURL = $0 }).id(url)
+    }
+}
+
+private struct ComicReader: View {
+    let comicURL: URL
+    let openNext: (URL) -> Void
+    @EnvironmentObject private var addons: AddonStore
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var store: StoreModel
+    @StateObject private var nextChapter = NextChapter()
+    @State private var scrolling = false
+
+    private var chapterControl: some View {
+        nextChapter.control(downloads: addons.downloads, open: openNext)
+    }
+
+    private func turnToNextChapter() {
+        if let url = nextChapter.readyURL { openNext(url) }
+    }
 
     private enum LoadState {
         case loading
@@ -94,7 +118,14 @@ struct ReaderView: View {
                 .padding()
             case .ready(let loader):
                 GeometryReader { screen in
-                    readerBody(loader, size: screen.size)
+                    if scrolling {
+                        ScrollComic(loader: loader, width: screen.size.width, start: page,
+                                    onPage: { if page != $0 { page = $0; persist() } }) {
+                            if nextChapter.hasRecord { chapterControl.padding(.vertical, 16) }
+                        }
+                    } else {
+                        readerBody(loader, size: screen.size)
+                    }
                 }
                 .ignoresSafeArea()
             }
@@ -105,7 +136,12 @@ struct ReaderView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if chromeVisible && isReady && pageCount > 1 {
+            if isReady && !scrolling && page == pageCount - 1 && nextChapter.hasRecord {
+                chapterControl.padding(.bottom, chromeVisible && pageCount > 1 ? 86 : 12)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if chromeVisible && isReady && !scrolling && pageCount > 1 {
                 bottomBar.transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -124,7 +160,14 @@ struct ReaderView: View {
         #endif
         .navigationBarHidden(true)
         .statusBarHidden(!showChrome)
-        .task { load() }
+        .task {
+            load()
+            guard isReady else { return }
+            await nextChapter.prepare(record: AddonStore.record(for: comicURL), addons: addons, store: store,
+                                      lookup: { addons.libraryURL(for: $0, in: library) }) { chapter, manga, addon, series in
+                try await addons.download(chapter, manga: manga, addon: addon, series: series, library: library)
+            }
+        }
     }
 
     private func load() {
@@ -139,6 +182,7 @@ struct ReaderView: View {
             if let r = ChikaDebug.env("CHIKA_DEBUG_RTL") { rightToLeft = (r == "1") }
             // Resume where we left off (page and panel), clamped to the current page count.
             if let saved = ReadingProgress.get(comicURL) {
+                scrolling = saved.scroll ?? false
                 page = min(max(saved.page, 0), pageCount - 1)
             }
             // QA hook: jump straight to a page (never set in production).
@@ -150,7 +194,7 @@ struct ReaderView: View {
             // QA hook: start on a specific panel index (never set in production).
             var restore = ReadingProgress.get(comicURL)?.step ?? -1
             if let s = ChikaDebug.env("CHIKA_DEBUG_STEP"), let si = Int(s) { restore = si }
-            loadPage(loader, restoreStep: restore)
+            if !scrolling { loadPage(loader, restoreStep: restore) }
         } catch {
             state = .failed("Could not open archive: \(error.localizedDescription)")
         }
@@ -200,13 +244,14 @@ struct ReaderView: View {
     /// by the caller mirroring the swipe direction.
     private func turnPage(next: Bool, in loader: PageLoader) {
         let target = page + (next ? 1 : -1)
+        if target == loader.pageCount { turnToNextChapter(); return }
         guard target >= 0, target < loader.pageCount else { return }
         page = target
         loadPage(loader)
     }
 
     private func persist() {
-        ReadingProgress.set(comicURL, page: page, step: step, total: pageCount, rtl: rightToLeft)
+        ReadingProgress.set(comicURL, page: page, step: step, total: pageCount, rtl: rightToLeft, scroll: scrolling)
     }
 
     private func redetect() {
@@ -301,6 +346,7 @@ struct ReaderView: View {
     // Top-bar status line, matching Android: "Page X/Y · panel N/M" / "· full page" / "· detecting…".
     private var pageStatus: String {
         let prefix = "Page \(page + 1)/\(pageCount) · "
+        if scrolling { return "Page \(page + 1)/\(pageCount)" }
         if detecting { return prefix + "detecting…" }
         if onPanel { return prefix + "panel \(step + 1)/\(regions.count)" }
         return prefix + "full page"
@@ -338,21 +384,36 @@ struct ReaderView: View {
             .help("Next panel (Right Arrow)")
             .accessibilityLabel("Next panel")
             #endif
-            // Show whole page (Android's ZoomOutMap): plain icon, always enabled (no-op on full page).
-            Button { showWholePage() } label: {   // showWholePage runs its own camera tween
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundColor(Chika.cream)
-                    .frame(width: 38, height: 38)
+            Button(scrolling ? "Scroll" : "Pages") {
+                scrolling.toggle()
+                step = -1
+                persist()
+                if scrolling { loadToken += 1 }
+                else if case .ready(let loader) = state { loadPage(loader) }
             }
+            .font(.archivo(13, weight: 800)).foregroundColor(Chika.cream)
+            .frame(minHeight: 44)
+            .accessibilityLabel("Reading mode")
+            .accessibilityValue(scrolling ? "Scroll" : "Pages")
+            .accessibilityHint("Switches between Pages and Scroll")
+            .accessibilityIdentifier("readerMode")
+            if !scrolling {
+                // Show whole page (Android's ZoomOutMap): plain icon, always enabled (no-op on full page).
+                Button { showWholePage() } label: {   // showWholePage runs its own camera tween
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(Chika.cream)
+                        .frame(width: 38, height: 38)
+                }
             #if targetEnvironment(macCatalyst)
-            .keyboardShortcut("0", modifiers: .command)
-            .accessibilityLabel("Show whole page")
+                .keyboardShortcut("0", modifiers: .command)
+                .accessibilityLabel("Show whole page")
             #endif
-            DirectionChip(rightToLeft: rightToLeft) {
-                rightToLeft.toggle()
-                panelCache.removeAll() // panels are ordered per-direction; re-detect under the new one
-                persist(); redetect()
+                DirectionChip(rightToLeft: rightToLeft) {
+                    rightToLeft.toggle()
+                    panelCache.removeAll() // panels are ordered per-direction; re-detect under the new one
+                    persist(); redetect()
+                }
             }
         }
         .padding(.leading, 12).padding(.trailing, 6).padding(.top, 8).padding(.bottom, 18)
@@ -448,7 +509,7 @@ struct ReaderView: View {
     private func advance(by delta: Int, in loader: PageLoader) {
         let next = step + delta
         if next > regions.count {                       // past the whole-page outro → next page intro
-            guard page + 1 < loader.pageCount else { return }
+            guard page + 1 < loader.pageCount else { turnToNextChapter(); return }
             page += 1; loadPage(loader, restoreStep: -1)
         } else if next < -1 {                            // before the whole-page intro → prev page outro
             guard page > 0 else { return }

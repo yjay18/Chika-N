@@ -185,7 +185,11 @@ final class LibraryStore: ObservableObject {
     #endif
 
     func delete(_ url: URL) {
-        try? FileManager.default.removeItem(at: url)
+        let record = AddonStore.record(for: url)
+        do {
+            try FileManager.default.removeItem(at: url)
+            if let record { try DownloadRecords.shared.remove(id: record.id) }
+        } catch { }
         ReadingProgress.clear(url)
         refresh()
     }

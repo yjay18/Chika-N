@@ -20,6 +20,9 @@ struct ChikaApp: App {
             #if targetEnvironment(macCatalyst)
             MacLibraryView()
                 .environmentObject(settings)
+                .environmentObject(library)
+                .environmentObject(addons)
+                .environmentObject(store)
             #else
             LibraryView()
                 .environmentObject(settings)

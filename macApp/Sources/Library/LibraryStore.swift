@@ -270,9 +270,11 @@ final class LibraryStore: ObservableObject {
             watch()
         } else if isImportedCopy(url) {
             let key = ReadingProgress.key(url)   // read from the file, so taken while it is there
+            let record = AddonStore.record(for: url)
             do {
                 try FileManager.default.removeItem(at: url)
                 ReadingProgress.clear(key: key)   // only once the comic is really gone
+                if let record { try DownloadRecords.shared.remove(id: record.id) }
             } catch {
                 report("Couldn't remove \(url.lastPathComponent): \(error.localizedDescription)")
             }

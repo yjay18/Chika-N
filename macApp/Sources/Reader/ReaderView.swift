@@ -23,6 +23,9 @@ struct ReaderView: View {
 
 private struct ReaderContent: View {
     @ObservedObject var model: ReaderModel
+    @EnvironmentObject private var addons: AddonStore
+    @EnvironmentObject private var store: StoreModel
+    @StateObject private var nextChapter = NextChapter()
     @EnvironmentObject private var settings: ChikaSettings
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
@@ -115,6 +118,13 @@ private struct ReaderContent: View {
         }
         .background(ReaderWindowConfigurator(comicURL: model.comicURL, window: window))
         .navigationTitle(model.title)
+        .task {
+            await nextChapter.prepare(record: addons.record(for: model.comicURL), addons: addons, store: store,
+                                      lookup: { addons.libraryURL(for: $0) }) { chapter, manga, addon, series in
+                try await addons.download(chapter, manga: manga, addon: addon, series: series, library: library,
+                                          defaultRTL: settings.defaultRightToLeft)
+            }
+        }
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
@@ -229,7 +239,8 @@ private struct ReaderContent: View {
     private var commands: ReaderCommands? {
         guard isReady && !editing else { return nil }
         return ReaderCommands(model: model, wholePage: wholePage, translate: { translator.isOn.toggle() },
-                              readAloud: toggleReadAloud, peek: openPeek, editPanels: editPanels, exportPanel: exportPanel)
+                              readAloud: toggleReadAloud, peek: openPeek, editPanels: editPanels, exportPanel: exportPanel,
+                              turn: turnFromMenu)
     }
 
     private func toggleReadAloud() {
@@ -247,8 +258,20 @@ private struct ReaderContent: View {
     }
 
     /// A step in Panels or Two pages; one past the end says so rather than doing nothing.
+    private func openChapter(_ url: URL) {
+        if let here = window.value, !here.styleMask.contains(.fullScreen),
+           !ShortcutTarget.shown.contains(where: { $0.comicURL == url }) {
+            ReaderWindowConfigurator.handedOn[url] = here.frame
+        }
+        openWindow(id: "reader", value: url)
+        dismiss()
+    }
+
     private func advance(_ delta: Int) {
-        if model.advance(by: delta) == .blocked, delta > 0, model.onLastPage, !model.waitingForPage { show("End of comic") }
+        if model.advance(by: delta) == .blocked, delta > 0, model.onLastPage, !model.waitingForPage {
+            if let url = nextChapter.readyURL { openChapter(url) }
+            else { show("End of comic") }
+        }
     }
 
     /// The view Read aloud is on: a new one interrupts the speech.
@@ -318,7 +341,11 @@ private struct ReaderContent: View {
         guard !editing else { return }
         guard model.mode == .scroll else { advance(delta); return }
         let from = scrollTarget ?? scrollY
-        if delta > 0, from >= scrollEnd - 1 { show("End of comic"); return }
+        if delta > 0, from >= scrollEnd - 1 {
+            if let url = nextChapter.readyURL { openChapter(url) }
+            else { show("End of comic") }
+            return
+        }
         let target = min(max(0, from + CGFloat(delta) * viewport * 0.85), max(scrollEnd, 0))
         scrollTarget = target
         withAnimation(.easeOut(duration: 0.25)) { scroll.scrollTo(y: target) }
@@ -333,13 +360,29 @@ private struct ReaderContent: View {
 
     private func turn(next: Bool) {
         guard !editing else { return }
-        model.mode == .scroll ? step(next ? 1 : -1) : model.turnPage(next: next)
+        if model.mode == .scroll { step(next ? 1 : -1) }
+        else if next, model.onLastPage, let url = nextChapter.readyURL { openChapter(url) }
+        else { model.turnPage(next: next) }
+    }
+
+    private func turnFromMenu(_ next: Bool) {
+        if next, model.onLastPage, (model.mode != .scroll || scrollY >= scrollEnd - 1),
+           let url = nextChapter.readyURL {
+            openChapter(url)
+        } else {
+            model.turnPage(next: next)
+        }
     }
 
     @ViewBuilder
     private func readerBody(size: CGSize) -> some View {
         if model.mode == .scroll {
-            ScrollReader(model: model, position: $scroll, offset: $scrollY, end: $scrollEnd, target: $scrollTarget)
+            ScrollReader(model: model, position: $scroll, offset: $scrollY, end: $scrollEnd, target: $scrollTarget) {
+                if nextChapter.hasRecord {
+                    nextChapter.control(downloads: addons.downloads, open: openChapter)
+                        .padding(.top, 16).padding(.bottom, bottomInset + 16)
+                }
+            }
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { viewport = $0 }
         } else {
             pagedBody(size: size)
@@ -675,7 +718,10 @@ private struct ReaderContent: View {
         VStack(spacing: 0) {
             HStack {
                 // On the last page, the next issue of the series (ComicInfo.xml) replaces the hint.
-                if model.onLastPage, let next = library.nextIssue(after: model.comicURL) {
+                if model.onLastPage, model.mode != .scroll, nextChapter.hasRecord {
+                    nextChapter.control(downloads: addons.downloads, open: openChapter)
+                } else if model.onLastPage, !nextChapter.hasRecord,
+                          let next = library.nextIssue(after: model.comicURL) {
                     Button {
                         // It opens in this window's place and size, unless it is open already (or this one is full screen).
                         if let here = window.value, !here.styleMask.contains(.fullScreen),
@@ -891,12 +937,13 @@ private struct ReaderWindowConfigurator: NSViewRepresentable {
 
 /// Scroll mode (webtoons): every page in one vertical strip at the window's width, loaded as it
 /// nears the screen. The page crossing the top edge is the reading position.
-private struct ScrollReader: View {
+private struct ScrollReader<Footer: View>: View {
     @ObservedObject var model: ReaderModel
     @Binding var position: ScrollPosition
     @Binding var offset: CGFloat
     @Binding var end: CGFloat
     @Binding var target: CGFloat?   // a key step's destination, done once the strip stops
+    @ViewBuilder let footer: () -> Footer
     @State private var top = 0
     // Only a moving strip reports its top page: layout and instant jumps (the first layout puts
     // page 1 at the top before the jump to the saved page) must not move the reading position.
@@ -913,6 +960,7 @@ private struct ScrollReader: View {
                             model.scrolled(to: page)
                         }
                     }
+                    footer()
                 }
                 .scrollTargetLayout()
             }

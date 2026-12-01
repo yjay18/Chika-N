@@ -9,6 +9,7 @@ struct Progress: Codable, Equatable {
     // Reading direction for THIS comic. Optional so older saved data (which lacked the field)
     // still decodes; nil means "never chosen for this comic" → fall back to the global default.
     var rtl: Bool?
+    var scroll: Bool?
 
     var fraction: Double { total > 1 ? Double(page) / Double(total - 1) : 0 }
     var percent: Int { Int((fraction * 100).rounded()) }
@@ -56,9 +57,9 @@ enum ReadingProgress {
     /// Effective reading direction for a comic: its saved choice if any, else the global default.
     static func readingDirection(_ url: URL) -> Bool { get(url)?.rtl ?? ReadingPrefs.defaultRightToLeft }
 
-    static func set(_ url: URL, page: Int, step: Int, total: Int, rtl: Bool) {
+    static func set(_ url: URL, page: Int, step: Int, total: Int, rtl: Bool, scroll: Bool? = nil) {
         var map = load()
-        map[url.lastPathComponent] = Progress(page: page, step: step, total: total, rtl: rtl)
+        map[url.lastPathComponent] = Progress(page: page, step: step, total: total, rtl: rtl, scroll: scroll ?? map[url.lastPathComponent]?.scroll)
         save(map)
     }
 

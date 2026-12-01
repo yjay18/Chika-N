@@ -31,7 +31,7 @@ struct ChikaApp: App {
             .handlesExternalEvents(matching: ["*"])
             .commands { ChikaCommands(library: library, settings: settings, addons: addons) }
         WindowGroup("Reader", id: "reader", for: URL.self) { $url in
-            if let url { ReaderView(comicURL: url).environmentObject(settings).environmentObject(readers).environmentObject(library) }
+            if let url { ReaderView(comicURL: url).environmentObject(settings).environmentObject(readers).environmentObject(library).environmentObject(addons).environmentObject(store) }
         }
         .defaultSize(width: 820, height: 900)   // portrait, for pages; the system fits it to the screen
         .handlesExternalEvents(matching: [])
@@ -63,6 +63,7 @@ extension FocusedValues {
 struct ReaderCommands {
     let model: ReaderModel
     let wholePage, translate, readAloud, peek, editPanels, exportPanel: () -> Void
+    let turn: (Bool) -> Void
 }
 
 /// The menu bar: one library window, its file pickers, the reader's commands (so their shortcuts show
@@ -106,9 +107,9 @@ struct ChikaCommands: Commands {
                     .keyboardShortcut("0")
                     .disabled(reader?.model.mode != .panels)
                 Divider()
-                Button("Previous Page") { reader?.model.turnPage(next: false) }
+                Button("Previous Page") { reader?.turn(false) }
                     .keyboardShortcut("[")
-                Button("Next Page") { reader?.model.turnPage(next: true) }
+                Button("Next Page") { reader?.turn(true) }
                     .keyboardShortcut("]")
                 Divider()
                 Button(reader?.model.marksHere.isEmpty == false ? "Remove Bookmark" : "Add Bookmark") { reader?.model.toggleBookmark() }

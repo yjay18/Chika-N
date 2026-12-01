@@ -4,6 +4,7 @@ struct ChapterRow: View {
     let chapter: PlayerChapter
     let manga: PlayerManga
     let addon: InstalledAddon
+    let series: StoreSeries
     var isNext = false
     let onRead: (URL) -> Void
     @EnvironmentObject private var addons: AddonStore
@@ -59,7 +60,7 @@ struct ChapterRow: View {
                         downloadError = nil
                         Task {
                             do {
-                                try await addons.download(chapter, manga: manga, addon: addon, library: library)
+                                try await addons.download(chapter, manga: manga, addon: addon, series: series, library: library)
                             } catch { self.downloadError = error.localizedDescription }
                         }
                     }
