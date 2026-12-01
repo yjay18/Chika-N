@@ -203,6 +203,7 @@ struct Component {
 struct List {
     title: String,
     entries: Vec<Value>,
+    listing: Option<Value>,
 }
 
 #[derive(Default)]
@@ -214,6 +215,8 @@ struct Entry<'a> {
 }
 
 struct Row<'a> {
+    title: &'a str,
+    listing: Option<&'a Value>,
     class: Class,
     featured: bool,
     entries: Vec<Entry<'a>>,
@@ -259,6 +262,13 @@ impl Component {
         })
         .collect();
         Some(Row {
+            title: self.title.as_deref().unwrap_or_default(),
+            listing: match kind.as_str() {
+                "Scroller" | "MangaList" | "MangaChapterList" => {
+                    value.get("listing").filter(|listing| listing.is_object())
+                }
+                _ => None,
+            },
             class,
             featured: matches!(kind.as_str(), "ImageScroller" | "BigScroller"),
             entries,
@@ -419,7 +429,11 @@ fn round_robin(rows: &[RowItems], allowed: &[bool], limit: usize) -> RowItems {
 pub fn build(input: &str) -> Result<Value> {
     let input: Input = serde_json::from_str(input)?;
     let search = input.mode == "search";
-    ensure!(search || input.mode == "home", "Invalid store mode");
+    let site_mode = input.mode == "site";
+    ensure!(
+        search || site_mode || input.mode == "home",
+        "Invalid store mode"
+    );
     let cache = input
         .anilist_cache
         .as_deref()
@@ -430,6 +444,7 @@ pub fn build(input: &str) -> Result<Value> {
     let mut by_id = HashMap::new();
     let mut catalogue: Vec<Series> = Vec::new();
     let (mut featured, mut latest, mut new) = (Vec::new(), Vec::new(), Vec::new());
+    let mut site_rows = Vec::new();
     for site in &input.sites {
         let home = site
             .home
@@ -438,6 +453,8 @@ pub fn build(input: &str) -> Result<Value> {
             .flat_map(|home| &home.components)
             .filter_map(Component::row);
         let lists = site.lists.iter().map(|list| Row {
+            title: &list.title,
+            listing: list.listing.as_ref(),
             class: if search {
                 Class::Other
             } else {
@@ -480,6 +497,15 @@ pub fn build(input: &str) -> Result<Value> {
                     catalogue[index].popular_score += 1.0 / (1 + position) as f64;
                 }
                 items.push((index, entry.subtitle.clone()));
+            }
+            if site_mode {
+                let title = match row.title.trim() {
+                    "" if row.featured => "Featured",
+                    "" => &site.name,
+                    title => title,
+                };
+                site_rows.push((title, items, row.listing.map(Value::to_string)));
+                continue;
             }
             if row.featured || row.class == Class::Featured {
                 featured.push(items.clone());
@@ -534,7 +560,7 @@ pub fn build(input: &str) -> Result<Value> {
                     lookup.push(raw.clone());
                 }
                 let mut card = series.card.clone();
-                if id == "latest" {
+                if id == "latest" || site_mode {
                     card["subtitle"] = json!(subtitle);
                 }
                 card
@@ -549,7 +575,20 @@ pub fn build(input: &str) -> Result<Value> {
             .map(|index| (index, None))
             .collect()
     };
-    if search {
+    if site_mode {
+        let mut listings = Vec::new();
+        for (index, (title, mut items, listing)) in site_rows.into_iter().enumerate() {
+            let mut seen = HashSet::new();
+            items.retain(|(index, _)| allowed[*index] && seen.insert(*index));
+            if !items.is_empty() {
+                shelf(&format!("row:{index}"), title, items);
+                listings.push(listing);
+            }
+        }
+        for (shelf, listing) in shelves.iter_mut().zip(listings) {
+            shelf["listing"] = json!(listing);
+        }
+    } else if search {
         ordered.sort_by(|&a, &b| {
             catalogue[b]
                 .site_ids
@@ -692,6 +731,53 @@ mod tests {
             .iter()
             .map(|item| item["title"].as_str().unwrap().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn site_keeps_row_order_titles_subtitles_and_listings() {
+        let listing = json!({"id": "updates", "name": "Updates"});
+        let link = |title: &str, subtitle: &str| json!({"value": {"Manga": manga(title)}, "subtitle": subtitle});
+        let input = json!({
+            "mode": "site",
+            "allow_adult": false,
+            "sites": [{
+                "id": "example", "name": "Example", "adult": false,
+                "home": {"components": [
+                    {"title": "Novels", "value": {"BigScroller": {"entries": [manga("Skipped")]}}},
+                    {"title": "   ", "value": {"ImageScroller": {"links": [link("Beta", "Spotlight")]}}},
+                    {"title": "Empty", "value": {"Scroller": {"entries": []}}},
+                    {"title": "  Recent editions  ", "value": {"MangaList": {
+                        "listing": listing,
+                        "entries": [link("Beta", "Ch. 8"), link("Alpha", "Ch. 2"), link("Beta", "Ch. 1")]
+                    }}}
+                ]},
+                "lists": [{"title": "", "entries": [manga("Beta")], "listing": ["full"]}]
+            }]
+        });
+        let store = build(&input.to_string()).unwrap();
+        let shelves = store["shelves"].as_array().unwrap();
+        assert_eq!(
+            shelves
+                .iter()
+                .map(|shelf| (&shelf["id"], &shelf["title"]))
+                .collect::<Vec<_>>(),
+            vec![
+                (&json!("row:0"), &json!("Featured")),
+                (&json!("row:2"), &json!("Recent editions")),
+                (&json!("row:3"), &json!("Example"))
+            ]
+        );
+        assert_eq!(titles(&store, "row:2"), ["Beta", "Alpha"]);
+        assert_eq!(shelves[0]["items"][0]["subtitle"], "Spotlight");
+        assert_eq!(shelves[1]["items"][0]["subtitle"], "Ch. 8");
+        assert_eq!(shelves[1]["items"][1]["subtitle"], "Ch. 2");
+        assert!(shelves[2]["items"][0]["subtitle"].is_null());
+        assert_eq!(shelves[0]["listing"], Value::Null);
+        assert_eq!(shelves[1]["listing"], listing.to_string());
+        assert_eq!(shelves[2]["listing"], json!(["full"]).to_string());
+        assert_eq!(store["categories"], json!([]));
+        assert_eq!(store["lookup"], json!(["Beta", "Alpha"]));
+        println!("{store}");
     }
 
     #[test]

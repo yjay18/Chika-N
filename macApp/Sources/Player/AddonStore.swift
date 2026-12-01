@@ -5,11 +5,8 @@ import Combine
 final class AddonStore: AddonCatalog {
     @Published private(set) var downloads: [String: String] = [:]
     private let defaults = UserDefaults.standard
-    /// The library window shows Browse instead of the library. Where Browse was (source, search) is
-    /// kept here, so going back to the library and returning lands on the same results.
+    /// The library window shows the store instead of the library.
     @Published var browsing = false
-    @Published var browseSourceID: String?
-    @Published var browseQuery = ""
 
     func libraryURL(for id: String) -> URL? {
         guard let entry = defaults.dictionary(forKey: "chika.downloadedChapters")?[id] as? [String: String],

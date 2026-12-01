@@ -5,6 +5,14 @@ struct SeriesView: View {
     @EnvironmentObject private var store: StoreModel
     @EnvironmentObject private var library: LibraryStore
     let series: StoreSeries
+    var site: String? = nil
+
+    init(series: StoreSeries, site: String? = nil) {
+        self.series = series
+        self.site = site
+        _selectedID = State(initialValue: site)
+        _userPicked = State(initialValue: site != nil)
+    }
     @EnvironmentObject private var settings: ChikaSettings
     @State private var openComic: OpenComic?
     @State private var sources: [StoreModel.Source] = []

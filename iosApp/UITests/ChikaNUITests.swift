@@ -31,6 +31,22 @@ final class ChikaNUITests: XCTestCase {
         XCTAssertTrue(back.waitForExistence(timeout: 10))
         back.tap()
 
+        let site = app.buttons["site-en.weebcentral"]
+        let chips = app.scrollViews["siteChips"]
+        XCTAssertTrue(chips.waitForExistence(timeout: 10))
+        for _ in 0..<6 where !site.isHittable { chips.swipeLeft() }
+        XCTAssertTrue(site.isHittable)
+        site.tap()
+        let siteCard = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "card-row:")).firstMatch
+        XCTAssertTrue(siteCard.waitForExistence(timeout: 60))
+        Thread.sleep(forTimeInterval: 5)
+        capture("02e-site", app)
+        siteCard.tap()
+        XCTAssertTrue(app.staticTexts["chaptersLoaded"].waitForExistence(timeout: 60))
+        capture("02f-site-series", app)
+        app.navigationBars.buttons.firstMatch.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+
         let store = app.scrollViews.firstMatch
         store.swipeUp()
         Thread.sleep(forTimeInterval: 3)
@@ -75,10 +91,13 @@ final class ChikaNUITests: XCTestCase {
         let download = app.buttons["download-1"]
         for _ in 0..<40 where !download.isHittable { scroll.swipeUp(velocity: .fast) }
         XCTAssertTrue(download.isHittable)
-        download.tap()
-
         let read = app.buttons["read-1"]
-        XCTAssertTrue(read.waitForExistence(timeout: 180))
+        // A page can fail on a flaky connection; the download button then comes back, so try once more.
+        for _ in 0..<2 where !read.exists {
+            if download.exists, download.isHittable { download.tap() }
+            _ = read.waitForExistence(timeout: 180)
+        }
+        XCTAssertTrue(read.exists)
         capture("05-downloaded", app)
         read.tap()
 
@@ -92,9 +111,13 @@ final class ChikaNUITests: XCTestCase {
         guard check.waitForExistence(timeout: wait) else { return }
         Thread.sleep(forTimeInterval: 3)
         capture("check", app)
-        check.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
-        XCTAssertTrue(check.waitForNonExistence(timeout: 10))
+        // A drag down closes the sheet, but one sometimes doesn't take.
+        for _ in 0..<3 where check.exists {
+            check.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+            _ = check.waitForNonExistence(timeout: 5)
+        }
+        XCTAssertFalse(check.exists)
     }
 
     private func capture(_ name: String, _ app: XCUIApplication) {

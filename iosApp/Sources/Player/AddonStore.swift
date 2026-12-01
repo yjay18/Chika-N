@@ -3,8 +3,6 @@ import Combine
 
 @MainActor
 final class AddonStore: AddonCatalog {
-    @Published var browseSourceID: String?
-    @Published var browseQuery = ""
     @Published private(set) var downloads: [String: String] = [:]
 
     private let defaults = UserDefaults.standard

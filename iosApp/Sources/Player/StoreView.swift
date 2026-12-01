@@ -7,7 +7,6 @@ struct StoreView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var submittedSearch: SearchRequest?
-    @State private var showingSites = false
     @State private var managing = false
     @State private var installing = false
     @State private var startingFromEmpty = false
@@ -38,9 +37,6 @@ struct StoreView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(StoreBackdrop(ground: settings.ground))
             .toolbar(.hidden, for: .navigationBar)
-        }
-        .fullScreenCover(isPresented: $showingSites) {
-            BrowseView(backLabel: "Back to store")
         }
         .foregroundStyle(Chika.cream)
         .preferredColorScheme(.dark)
@@ -75,7 +71,6 @@ struct StoreView: View {
                     .accessibilityLabel("Back to library")
                     .accessibilityIdentifier("browseBack")
                 Spacer(minLength: 0)
-                storeIcon("square.grid.2x2", label: "Sites", id: "sitesButton") { showingSites = true }
                 storeIcon("slider.horizontal.3", label: "Manage add-ons", id: "manageAddons") { managing = true }
                 storeIcon("xmark", label: "Close store") { dismiss() }
             }
@@ -189,12 +184,13 @@ struct StoreView: View {
                 }
                 if searchText.isEmpty {
                     if !store.categories.isEmpty { categories }
-                    ForEach(store.shelves) { shelf in shelfSection(shelf) }
+                    sites
+                    ForEach(store.shelves) { shelf in StoreShelfSection(shelf: shelf) { genrePage(shelf.title, shelf: shelf) } }
                     if store.shelves.isEmpty, !store.loading {
                         Text("No titles are available.").font(.archivo(13)).foregroundStyle(Chika.creamMuted)
                     }
                 } else if !pendingSearch {
-                    grid(store.searchResults, identifierPrefix: "result")
+                    StoreGrid(items: store.searchResults)
                     if store.searchResults.isEmpty, !store.searching {
                         Text("No manga found.").font(.archivo(13)).foregroundStyle(Chika.creamMuted)
                     }
@@ -231,12 +227,35 @@ struct StoreView: View {
         }
     }
 
+    private var sites: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            KickerText("Sites")
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(addons.installed) { addon in
+                        NavigationLink { SiteView(addon: addon) } label: {
+                            HStack(spacing: 6) {
+                                AddonIcon(url: addon.entry.iconURL)
+                                Text(addon.entry.name).font(.archivo(13, weight: 800))
+                            }
+                            .storeChip(height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("site-\(addon.id)")
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .accessibilityIdentifier("siteChips")
+        }
+    }
+
     private func genrePage(_ name: String, shelf: StoreShelf? = nil) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text(name.uppercased()).font(.anton(34))
                     .accessibilityAddTraits(.isHeader)
-                grid(shelf?.items ?? store.genre(name), identifierPrefix: shelf.map { "card-\($0.id)" } ?? "genre", shelfID: shelf?.id)
+                StoreGrid(items: shelf?.items ?? store.genre(name), identifierPrefix: shelf.map { "card-\($0.id)" } ?? "genre", shelfID: shelf?.id)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(18)
@@ -246,22 +265,36 @@ struct StoreView: View {
         .toolbar(.visible, for: .navigationBar)
     }
 
-    private func grid(_ items: [StoreSeries], identifierPrefix: String, shelfID: String? = nil) -> some View {
+}
+
+struct StoreGrid: View {
+    let items: [StoreSeries]
+    var identifierPrefix = "result"
+    var shelfID: String? = nil
+    var site: String? = nil
+
+    var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 2),
                   alignment: .leading, spacing: 20) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, series in
-                card(series, identifier: "\(identifierPrefix)-\(index)", shelfID: shelfID, index: index)
+                StoreCard(series: series, identifier: "\(identifierPrefix)-\(index)", shelfID: shelfID, index: index, site: site)
             }
         }
     }
+}
 
-    private func shelfSection(_ shelf: StoreShelf) -> some View {
+struct StoreShelfSection<Destination: View>: View {
+    let shelf: StoreShelf
+    var site: String? = nil
+    @ViewBuilder let seeAll: () -> Destination
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(shelf.title.uppercased()).font(.anton(22))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                NavigationLink { genrePage(shelf.title, shelf: shelf) } label: {
+                NavigationLink { seeAll() } label: {
                     Text("See all ›").font(.archivo(12)).foregroundStyle(Chika.ochre)
                 }
                 .buttonStyle(.plain)
@@ -271,7 +304,7 @@ struct StoreView: View {
             if shelf.id == "featured" {
                 TabView {
                     ForEach(Array(shelf.items.enumerated()), id: \.element.id) { index, series in
-                        card(series, identifier: "card-\(shelf.id)-\(index)", shelfID: shelf.id, index: index, featured: true)
+                        StoreCard(series: series, identifier: "card-\(shelf.id)-\(index)", shelfID: shelf.id, index: index, featured: true, site: site)
                             .frame(maxHeight: .infinity, alignment: .top)
                     }
                 }
@@ -281,7 +314,7 @@ struct StoreView: View {
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 16) {
                         ForEach(Array(shelf.items.enumerated()), id: \.element.id) { index, series in
-                            card(series, identifier: "card-\(shelf.id)-\(index)", shelfID: shelf.id, index: index)
+                            StoreCard(series: series, identifier: "card-\(shelf.id)-\(index)", shelfID: shelf.id, index: index, site: site)
                         }
                     }
                     .padding(.bottom, 5)
@@ -290,10 +323,18 @@ struct StoreView: View {
             }
         }
     }
+}
 
-    private func card(_ series: StoreSeries, identifier: String, shelfID: String? = nil,
-                      index: Int = 0, featured: Bool = false) -> some View {
-        NavigationLink { SeriesView(series: series).toolbar(.visible, for: .navigationBar) } label: {
+struct StoreCard: View {
+    let series: StoreSeries
+    let identifier: String
+    var shelfID: String? = nil
+    var index = 0
+    var featured = false
+    var site: String? = nil
+
+    var body: some View {
+        NavigationLink { SeriesView(series: series, site: site).toolbar(.visible, for: .navigationBar) } label: {
             if featured {
                 featuredPanel(series)
             } else {
@@ -392,9 +433,9 @@ struct StoreBackdrop: View {
 }
 
 extension View {
-    fileprivate func storeChip() -> some View {
+    fileprivate func storeChip(height: CGFloat = 34) -> some View {
         padding(.horizontal, 12)
-            .frame(height: 34)
+            .frame(height: height)
             .background(Chika.cream.opacity(0.10), in: Capsule())
     }
 }

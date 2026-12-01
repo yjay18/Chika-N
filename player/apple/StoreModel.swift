@@ -11,6 +11,7 @@ struct StoreCategory: Decodable, Identifiable {
 struct StoreShelf: Decodable, Identifiable {
     let id, title: String
     let items: [StoreSeries]
+    let listing: String?
 }
 
 struct StoreSeries: Decodable, Identifiable {
@@ -42,6 +43,7 @@ final class StoreModel: ObservableObject {
     typealias Source = (addon: InstalledAddon, manga: PlayerManga)
 
     @Published private(set) var categories: [StoreCategory] = []
+    @Published private(set) var siteRevision = 0
     @Published private(set) var shelves: [StoreShelf] = []
     @Published private(set) var searchResults: [StoreSeries] = []
     @Published private(set) var loading = false
@@ -97,6 +99,7 @@ final class StoreModel: ObservableObject {
                     snapshots[addon.id] = saved
                 }
             }
+            siteRevision += 1
             let (updates, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
             rebuild(search: false)
             signal.yield()
@@ -235,6 +238,7 @@ final class StoreModel: ObservableObject {
                     guard let data, let snapshot = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
                     try? data.write(to: snapshotURL(id), options: .atomic)
                     snapshots[id] = snapshot
+                    siteRevision += 1
                     rebuild(search: false)
                     signal.yield()
                 }
@@ -255,9 +259,11 @@ final class StoreModel: ObservableObject {
             guard let listing = try PlayerManga.objects("listings", in: info).first else {
                 throw PlayerError(message: "This add-on has no store listing.")
             }
-            let title = (try JSONSerialization.jsonObject(with: listing) as? [String: Any])?["name"] as? String
+            let listingObject = try JSONSerialization.jsonObject(with: listing)
+            let title = (listingObject as? [String: Any])?["name"] as? String
             let page = try await client.results(query: "", listing: listing, page: 1)
-            snapshot["lists"] = [["title": title ?? "Popular", "entries": objects(page.entries.map(\.json))]]
+            snapshot["lists"] = [["title": title ?? "Popular", "entries": objects(page.entries.map(\.json)),
+                                   "listing": listingObject]]
         }
         snapshot["at"] = Date().timeIntervalSince1970
         return try JSONSerialization.data(withJSONObject: snapshot)
@@ -288,14 +294,31 @@ final class StoreModel: ObservableObject {
         build(search: false, genre: name)?.shelves.flatMap(\.items) ?? []
     }
 
+    func site(_ addon: InstalledAddon) -> [StoreShelf] {
+        guard let row = snapshots[addon.id] else { return [] }
+        return build(mode: "site", sites: [siteInput(addon, row)])?.shelves ?? []
+    }
+
+    func cards(_ entries: [PlayerManga], from addon: InstalledAddon) -> [StoreSeries] {
+        let row = ["lists": [["title": "Results", "entries": Self.objects(entries.map(\.json))]]]
+        return build(mode: "site", sites: [siteInput(addon, row)])?.shelves.first?.items ?? []
+    }
+
+    private func siteInput(_ addon: InstalledAddon, _ row: [String: Any]) -> [String: Any] {
+        ["id": addon.id, "name": addon.entry.name, "adult": addon.entry.contentRating == 2,
+         "home": row["home"] ?? NSNull(), "lists": row["lists"] ?? []]
+    }
+
     private func build(search: Bool, genre: String? = nil) -> Output? {
         let rows = search ? searchSnapshots : snapshots
-        let sites: [[String: Any]] = catalog.installed.compactMap { addon in
-            guard let row = rows[addon.id] else { return nil }
-            return ["id": addon.id, "name": addon.entry.name, "adult": addon.entry.contentRating == 2,
-                    "home": row["home"] ?? NSNull(), "lists": row["lists"] ?? []]
+        let sites = catalog.installed.compactMap { addon in
+            rows[addon.id].map { siteInput(addon, $0) }
         }
-        var input: [String: Any] = ["mode": search ? "search" : "home", "allow_adult": allowAdult,
+        return build(mode: search ? "search" : "home", sites: sites, genre: genre)
+    }
+
+    private func build(mode: String, sites: [[String: Any]], genre: String? = nil) -> Output? {
+        var input: [String: Any] = ["mode": mode, "allow_adult": allowAdult,
                                     "anilist_cache": cachePath, "sites": sites]
         if let genre { input["genre"] = genre }
         guard let data = try? JSONSerialization.data(withJSONObject: input) else { return nil }

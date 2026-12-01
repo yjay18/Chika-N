@@ -35,10 +35,10 @@ Input:
 }
 ```
 
-- `mode` is `"home"` or `"search"`. `anilist_cache` is optional.
+- `mode` is `"home"`, `"search"` or `"site"`. `anilist_cache` is optional.
 - `home` is a site's `HomeLayout` exactly as `chika_source_home` returns it, or null.
 - `lists` holds plain rows of `Manga` (a listing page, or search results in search mode). It may be
-  empty.
+  empty. A list can include an optional `listing` JSON value.
 - `adult` is true for an add-on rated 18+ in its source list.
 - `genre` (optional, home mode) asks for one category page instead of the shelves: the output then
   has a single shelf `{"id": "genre", "title": "<genre>", "items": […]}` holding every series in
@@ -57,7 +57,7 @@ Output:
 
 `categories` lists every genre in the catalogue after the adult filter (AniList genres, else site
 tags title-cased, merged case-insensitively), most series first, then by name. It is empty in search
-mode. The apps show it as a row of chips; a chip opens that genre's page.
+and site modes. The apps show it as a row of chips; a chip opens that genre's page.
 
 `lookup` lists the site titles of series that have no AniList cache entry yet, most important first
 (the order of the shelves), at most 60. The app passes them to `chika_anilist_lookup`, then builds
@@ -133,6 +133,15 @@ These row titles from real add-ons must class this way:
 In search mode every list is a results row and the output is one shelf, `{"id": "results",
 "title": "Results"}`. It is ordered by the number of sites carrying the series (most first), then
 the best position on any site, then AniList popularity.
+
+In site mode, home rows come first, followed by lists. Each row makes a shelf with its own
+trimmed title. Blank titles become "Featured" for image and big scrollers and the site name
+otherwise. Shelf IDs are `row:<index>`, numbered from zero after excluding ignored rows and
+before dropping empty shelves. Items keep their row order and subtitle. Repeats within a row
+keep the first entry, adult filtering still applies, and there is no item cap.
+
+A site shelf has a `listing` field. It is the JSON string for the backing listing from a
+Scroller, MangaList, MangaChapterList or plain list, or null if none is present.
 
 ### Merging
 
