@@ -42,7 +42,10 @@ struct SeriesView: View {
             VStack(alignment: .leading, spacing: 16) {
                 summary
                 primaryRead
-                sourcePicker
+                HStack(spacing: 12) {
+                    sourcePicker
+                    followButton
+                }
                 description
                 HStack {
                     Text("CHAPTERS").font(.anton(20))
@@ -154,6 +157,32 @@ struct SeriesView: View {
         .accessibilityIdentifier("primaryRead")
     }
 
+    private var followButton: some View {
+        let following = store.followedSite(series) != nil
+        return Button {
+            store.toggleFollow(series, source: activeSource, chapters: activeChapters)
+        } label: {
+            Label(following ? "FOLLOWING" : "FOLLOW", systemImage: following ? "bookmark.fill" : "bookmark")
+                .font(.archivo(13, weight: 800))
+                .padding(.horizontal, 12).frame(height: 34)
+                .background(Chika.cream.opacity(0.10), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .disabled(activeSource == nil && !following)
+        .accessibilityIdentifier("followButton")
+    }
+
+    private var activeChapters: [PlayerChapter]? {
+        guard let activeDetail, activeDetail.error == nil else { return nil }
+        return activeDetail.chapters
+    }
+
+    private func updateFollowSource() {
+        guard let activeSource else { return }
+        store.updateFollowSource(series, source: activeSource, chapters: activeChapters)
+    }
+
     @ViewBuilder
     private var sourcePicker: some View {
         if !sources.isEmpty {
@@ -167,6 +196,7 @@ struct SeriesView: View {
                             Button(sourceLabel(source)) {
                                 selectedID = source.addon.id
                                 userPicked = true
+                                updateFollowSource()
                                 error = nil
                             }
                             .accessibilityIdentifier("source-\(source.addon.id)")
@@ -241,6 +271,11 @@ struct SeriesView: View {
         loading = true
         let known = store.knownSources(for: series)
         sources = known
+        if !userPicked, let preferred = store.followedSite(series),
+           known.contains(where: { $0.addon.id == preferred }) {
+            selectedID = preferred
+            userPicked = true
+        }
         await loadDetails(known)
         guard !Task.isCancelled else { return }
         pickBest()
@@ -270,6 +305,7 @@ struct SeriesView: View {
             for await (id, detail) in group {
                 guard !Task.isCancelled else { return }
                 loaded[id] = detail
+                if id == selectedID, detail.error == nil { updateFollowSource() }
             }
         }
     }
@@ -282,5 +318,6 @@ struct SeriesView: View {
             if left.highestChapter != right.highestChapter { return left.highestChapter < right.highestChapter }
             return left.chapters.count < right.chapters.count
         }?.addon.id
+        if activeChapters != nil { updateFollowSource() }
     }
 }

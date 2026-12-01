@@ -216,6 +216,9 @@ struct StoreView: View {
                     .overlay(alignment: .leading) { Chika.ochre.frame(width: 3) }
                 }
                 if searchText.isEmpty {
+                    ForEach(store.personalShelves) { shelf in
+                        StoreShelfSection(shelf: shelf, open: { selection = $0 }, seeAll: {})
+                    }
                     if !store.categories.isEmpty { categories }
                     sites
                     ForEach(store.shelves) { shelf in StoreShelfSection(shelf: shelf, open: { selection = $0 }, seeAll: { shelfPage = shelf }) }
@@ -320,6 +323,7 @@ struct StoreGrid: View {
 }
 
 struct StoreShelfSection: View {
+    @EnvironmentObject private var store: StoreModel
     let shelf: StoreShelf
     let open: (StoreSeries) -> Void
     let seeAll: () -> Void
@@ -330,12 +334,14 @@ struct StoreShelfSection: View {
                 Text(shelf.title.uppercased()).font(.anton(26))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button(action: seeAll) {
-                    Text("See all ›").font(.archivo(12)).foregroundStyle(Chika.ochre)
+                if shelf.id != "continue", shelf.id != "following" {
+                    Button(action: seeAll) {
+                        Text("See all ›").font(.archivo(12)).foregroundStyle(Chika.ochre)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("See all \(shelf.title)")
+                    .accessibilityIdentifier("seeAll-\(shelf.id)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("See all \(shelf.title)")
-                .accessibilityIdentifier("seeAll-\(shelf.id)")
             }
             if shelf.id == "featured" {
                 ScrollView(.horizontal) {
@@ -353,7 +359,17 @@ struct StoreShelfSection: View {
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 16) {
                         ForEach(Array(shelf.items.enumerated()), id: \.element.id) { index, series in
-                            StoreCard(series: series, identifier: "card-\(shelf.id)-\(index)", shelfID: shelf.id, index: index, open: open)
+                            let count = shelf.id == "following" ? store.newChapterCount(series) : 0
+                            let number = shelf.id == "continue" ? store.lastRead(series) : nil
+                            StoreCard(series: series, identifier: "card-\(shelf.id)-\(index)",
+                                      shelfID: shelf.id, index: index,
+                                      subtitle: number.map { "Read Ch \($0.formatted(.number.grouping(.never)))" },
+                                      badge: count > 0 ? "\(count) NEW" : nil, open: open)
+                                .contextMenu {
+                                    if shelf.id == "continue" {
+                                        Button("Remove from Continue reading") { store.removeRecent(series) }
+                                    }
+                                }
                         }
                     }
                     .padding(.bottom, 5)
@@ -370,6 +386,8 @@ struct StoreCard: View {
     var shelfID: String? = nil
     var index = 0
     var featured = false
+    var subtitle: String? = nil
+    var badge: String? = nil
     let open: (StoreSeries) -> Void
 
     var body: some View {
@@ -381,7 +399,9 @@ struct StoreCard: View {
                     StoreCover(series: series)
                         .overlay(alignment: .topTrailing) { sitesTag(series).padding(6) }
                         .overlay(alignment: .bottomLeading) {
-                            if shelfID == "popular" {
+                            if let badge {
+                                storeTag(badge, inverse: true).padding(6)
+                            } else if shelfID == "popular" {
                                 Text("\(index + 1)").font(.anton(44))
                                     .foregroundStyle(Chika.ochre)
                                     .shadow(color: .black, radius: 0, x: 3, y: 3)
@@ -393,7 +413,7 @@ struct StoreCard: View {
                     Text(series.title.uppercased()).font(.archivo(12, weight: 800))
                         .lineLimit(2)
                         .padding(.top, 9)
-                    Text(series.subtitle ?? series.genres.first ?? "")
+                    Text(subtitle ?? series.subtitle ?? series.genres.first ?? "")
                         .font(.archivo(9.5)).foregroundStyle(Chika.creamMuted)
                         .lineLimit(1).padding(.top, 2)
                 }
@@ -404,6 +424,7 @@ struct StoreCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(series.title)
+        .accessibilityValue([subtitle, badge].compactMap { $0 }.joined(separator: ", "))
         .accessibilityIdentifier(identifier)
         .help("View chapters and sources for \(series.title)")
     }
@@ -557,6 +578,7 @@ struct SeriesView: View {
                     HStack(alignment: .center, spacing: 18) {
                         primaryRead
                         sourcePicker
+                        followButton
                     }
                     .padding(.top, 6)
                 }
@@ -618,6 +640,32 @@ struct SeriesView: View {
         .accessibilityIdentifier("primaryRead")
     }
 
+    private var followButton: some View {
+        let following = store.followedSite(series) != nil
+        return Button {
+            store.toggleFollow(series, source: activeSource, chapters: activeChapters)
+        } label: {
+            Label(following ? "FOLLOWING" : "FOLLOW", systemImage: following ? "bookmark.fill" : "bookmark")
+                .font(.archivo(13, weight: 800))
+                .padding(.horizontal, 12).frame(height: 34)
+                .background(Chika.cream.opacity(0.10), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .disabled(activeSource == nil && !following)
+        .accessibilityIdentifier("followButton")
+    }
+
+    private var activeChapters: [PlayerChapter]? {
+        guard let activeDetail, activeDetail.error == nil else { return nil }
+        return activeDetail.chapters
+    }
+
+    private func updateFollowSource() {
+        guard let activeSource else { return }
+        store.updateFollowSource(series, source: activeSource, chapters: activeChapters)
+    }
+
     @ViewBuilder
     private var sourcePicker: some View {
         if !sources.isEmpty {
@@ -631,6 +679,7 @@ struct SeriesView: View {
                             Button(sourceLabel(source)) {
                                 selectedID = source.addon.id
                                 userPicked = true
+                                updateFollowSource()
                                 error = nil
                             }
                             .accessibilityIdentifier("source-\(source.addon.id)")
@@ -708,6 +757,11 @@ struct SeriesView: View {
         loading = true
         let known = store.knownSources(for: series)
         sources = known
+        if !userPicked, let preferred = store.followedSite(series),
+           known.contains(where: { $0.addon.id == preferred }) {
+            selectedID = preferred
+            userPicked = true
+        }
         await loadDetails(known)
         guard !Task.isCancelled else { return }
         pickBest()
@@ -737,6 +791,7 @@ struct SeriesView: View {
             for await (id, detail) in group {
                 guard !Task.isCancelled else { return }
                 loaded[id] = detail
+                if id == selectedID, detail.error == nil { updateFollowSource() }
             }
         }
     }
@@ -749,6 +804,7 @@ struct SeriesView: View {
             if left.highestChapter != right.highestChapter { return left.highestChapter < right.highestChapter }
             return left.chapters.count < right.chapters.count
         }?.addon.id
+        if activeChapters != nil { updateFollowSource() }
     }
 }
 

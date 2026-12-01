@@ -9,7 +9,9 @@ struct AddonSettingsButton: View {
     @State private var showing = false
 
     var body: some View {
-        Group {
+        // An empty view never appears, so its task wouldn't run: keep a zero-size view while checking.
+        HStack(spacing: 0) {
+            Color.clear.frame(width: 0, height: 0)
             if available {
                 Button { showing = true } label: { Image(systemName: "gearshape") }
                     .buttonStyle(.borderless)

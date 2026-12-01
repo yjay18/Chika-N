@@ -16,6 +16,8 @@ struct LibraryView: View {
     @State private var showPicker = false
     @State private var showMenu = false
     // Comic awaiting delete confirmation (Android shows a "Remove comic?" dialog before deleting).
+    @EnvironmentObject private var addons: AddonStore
+    @ObservedObject private var downloads = DownloadRecords.shared
     @State private var pendingDelete: URL?
     // Resume snapshot keyed by filename, refreshed on appear and when returning from the reader so
     // cards show fresh progress without resetting scroll position.
@@ -49,10 +51,12 @@ struct LibraryView: View {
                 }
             }
             .navigationBarHidden(true)
-            .fullScreenCover(item: $openComic) { item in
-                ReaderView(comicURL: item.url)
-                    .environmentObject(settings)
-                    .onDisappear { reloadProgress() }
+            .navigationDestination(for: String.self) { id in
+                DownloadSeriesShelf(group: downloadedSeries.first { $0.id == id }, open: { url in
+                    openComic = OpenComic(url: url)
+                }, delete: library.delete)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.visible, for: .navigationBar)
             }
             .fullScreenCover(isPresented: $showMenu) {
                 MenuView().environmentObject(settings)
@@ -92,6 +96,11 @@ struct LibraryView: View {
             }
             // refresh() re-sorts by recency so a just-read comic jumps to the top (Android parity).
             .onAppear { library.refresh(); reloadProgress(); autoOpenIfDebug() }
+        }
+        .fullScreenCover(item: $openComic) { item in
+            ReaderView(comicURL: item.url)
+                .environmentObject(settings)
+                .onDisappear { reloadProgress() }
         }
     }
 
@@ -162,10 +171,18 @@ struct LibraryView: View {
         .padding(.bottom, 6)
     }
 
+    private var downloadedSeries: [DownloadedSeries] {
+        DownloadedSeries.grouped(downloads.all, comics: library.comics,
+                                 resolve: { addons.libraryURL(for: $0, in: library) },
+                                 progress: { progress[$0.lastPathComponent] })
+    }
+
     // Grid of comic cards followed by the "LOAD COMIC" tile, matching Android's single grid (the
     // empty-library line renders above the tile when there are no comics).
     private var content: some View {
-        ScrollView {
+        let series = downloadedSeries
+        let downloadedURLs = Set(series.flatMap { $0.chapters.map(\.url) })
+        return ScrollView {
             if library.comics.isEmpty {
                 Text("No comics yet. Tap LOAD COMIC to add a CBZ or CBR.")
                     .font(.archivo(13)).foregroundColor(Chika.creamMuted)
@@ -173,7 +190,12 @@ struct LibraryView: View {
                     .padding(.horizontal, 18).padding(.vertical, 12)
             }
             LazyVGrid(columns: columns, spacing: 18) {
-                ForEach(library.comics, id: \.self) { url in
+                ForEach(Array(series.enumerated()), id: \.element.id) { index, group in
+                    NavigationLink(value: group.id) { DownloadSeriesCard(group: group) }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("libraryseries-\(index)")
+                }
+                ForEach(library.comics.filter { !downloadedURLs.contains($0) }, id: \.self) { url in
                     Button { openComic = OpenComic(url: url) } label: {
                         ComicCard(url: url, progress: progress[url.lastPathComponent] ?? nil)
                     }

@@ -44,8 +44,14 @@ final class ChikaNUITests: XCTestCase {
         siteCard.tap()
         XCTAssertTrue(app.staticTexts["chaptersLoaded"].waitForExistence(timeout: 60))
         capture("02f-site-series", app)
+        let follow = app.buttons["followButton"]
+        XCTAssertTrue(follow.waitForExistence(timeout: 10))
+        follow.tap()
+        capture("02g-followed", app)
         app.navigationBars.buttons.firstMatch.tap()
         app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["card-following-0"].waitForExistence(timeout: 10))
+        capture("02h-following", app)
 
         let store = app.scrollViews.firstMatch
         store.swipeUp()
@@ -103,6 +109,66 @@ final class ChikaNUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["readerBack"].waitForExistence(timeout: 20))
         capture("06-reader", app)
+
+        // Webtoons open as one scrolling strip; switch to pages and jump to the last one, where the
+        // next chapter (downloading in the background) is offered.
+        let mode = app.buttons["readerMode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 10))
+        XCTAssertEqual(mode.value as? String, "Scroll")
+        mode.tap()
+        let scrubber = app.sliders.firstMatch
+        XCTAssertTrue(scrubber.waitForExistence(timeout: 10))
+        scrubber.adjust(toNormalizedSliderPosition: 1)
+        let status = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Page ")).firstMatch
+        func onLastPage() -> Bool {
+            let parts = status.label.components(separatedBy: CharacterSet(charactersIn: " /")).filter { !$0.isEmpty }
+            return parts.count >= 3 && parts[1] == parts[2]
+        }
+        for _ in 0..<40 where !onLastPage() { app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap() }
+        XCTAssertTrue(onLastPage())
+        let next = app.buttons["nextChapter"]
+        XCTAssertTrue(next.waitForExistence(timeout: 30))
+        let ready = NSPredicate(format: "label BEGINSWITH %@", "NEXT")
+        for _ in 0..<2 where !ready.evaluate(with: next) {
+            if next.label == "Retry" { next.tap() }
+            _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ready, object: next)], timeout: 240)
+        }
+        XCTAssertTrue(ready.evaluate(with: next))
+        capture("07-next-offered", app)
+        next.tap()
+        let firstPage = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Page 1/")).firstMatch
+        XCTAssertTrue(firstPage.waitForExistence(timeout: 30))
+        capture("08-next-chapter", app)
+
+        app.buttons["readerBack"].tap()
+        let navBack = app.navigationBars.buttons.firstMatch
+        if navBack.waitForExistence(timeout: 10) { navBack.tap() }
+        let storeBack = app.buttons["browseBack"]
+        XCTAssertTrue(storeBack.waitForExistence(timeout: 10))
+        storeBack.tap()
+        let seriesCard = app.buttons["libraryseries-0"]
+        XCTAssertTrue(seriesCard.waitForExistence(timeout: 20))
+        capture("09-library", app)
+        seriesCard.tap()
+        XCTAssertTrue(app.buttons["serieschapter-1"].waitForExistence(timeout: 20))
+        capture("10-library-series", app)
+
+        // An add-on's own settings page (MangaDex has many).
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(browse.waitForExistence(timeout: 10))
+        browse.tap()
+        let manage = app.buttons["manageAddons"]
+        XCTAssertTrue(manage.waitForExistence(timeout: 10))
+        manage.tap()
+        let filter = app.textFields["Filter add-ons"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 10))
+        filter.tap()
+        filter.typeText("mangadex\n")
+        let gear = app.buttons["settings-multi.mangadex"]
+        XCTAssertTrue(gear.waitForExistence(timeout: 30))
+        gear.tap()
+        Thread.sleep(forTimeInterval: 3)
+        capture("11-addon-settings", app)
     }
 
     /// A live site may ask for a Cloudflare tick, which a test can't give: record the sheet, then close it.

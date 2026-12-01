@@ -136,13 +136,14 @@ private struct ComicReader: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if isReady && !scrolling && page == pageCount - 1 && nextChapter.hasRecord {
-                chapterControl.padding(.bottom, chromeVisible && pageCount > 1 ? 86 : 12)
-            }
-        }
-        .overlay(alignment: .bottom) {
             if chromeVisible && isReady && !scrolling && pageCount > 1 {
                 bottomBar.transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        // After the scrubber, so it stays on top and clear of it: the scrubber's scrim takes taps.
+        .overlay(alignment: .bottom) {
+            if isReady && !scrolling && page == pageCount - 1 && nextChapter.hasRecord {
+                chapterControl.padding(.bottom, chromeVisible && pageCount > 1 ? 128 : 12)
             }
         }
         #if targetEnvironment(macCatalyst)

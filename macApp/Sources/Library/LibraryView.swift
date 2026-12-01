@@ -20,6 +20,8 @@ struct LibraryView: View {
     enum PickMode { case importCopies, inPlace }
     // Comic awaiting delete confirmation (Android shows a "Remove comic?" dialog before deleting).
     @State private var pendingDelete: URL?
+    @ObservedObject private var downloads = DownloadRecords.shared
+    @State private var selectedDownload: String?
     // Resume snapshot keyed by ReadingProgress.key, so cards show fresh progress without resetting scroll.
     @State private var progress: [String: Progress] = [:]
     @State private var opened: [String: Double] = [:]
@@ -135,6 +137,18 @@ struct LibraryView: View {
             }
         } message: {
             Text(pendingDelete.map(removalMessage) ?? "")
+        }
+        .sheet(isPresented: Binding(
+            get: { selectedDownload != nil },
+            set: { if !$0 { selectedDownload = nil } }
+        )) {
+            VStack(alignment: .trailing, spacing: 0) {
+                Button("Done") { selectedDownload = nil }
+                    .padding(12)
+                DownloadSeriesShelf(group: downloadedSeries.first { $0.id == selectedDownload },
+                                    open: { openWindow(id: "reader", value: $0) }, delete: library.delete)
+            }
+            .frame(width: 520, height: 500)
         }
         .onAppear {
             focus = .library
@@ -287,12 +301,30 @@ struct LibraryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var downloadedSeries: [DownloadedSeries] {
+        DownloadedSeries.grouped(downloads.all, comics: library.comics,
+                                 resolve: { addons.libraryURL(for: $0) },
+                                 progress: { url in library.keys[url].flatMap { progress[$0] } })
+    }
+
     private var comicGrid: some View {
-        ScrollView {
+        let series = downloadedSeries
+        let chapterSeries = Dictionary(series.flatMap { group in group.chapters.map { ($0.url, group.id) } },
+                                       uniquingKeysWith: { first, _ in first })
+        return ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 let groups = LibraryStore.arrange(library.comics, query: query, sort: sort, unreadOnly: unreadOnly,
                                                   keys: library.keys, progress: progress, opened: opened, info: library.info)
-                let shown = groups.reduce(0) { $0 + $1.comics.count }
+                let visibleURLs = groups.flatMap { $0.comics }
+                let anchors = Dictionary(visibleURLs.compactMap { url in chapterSeries[url].map { ($0, url) } },
+                                         uniquingKeysWith: { first, _ in first })
+                let seriesByID = Dictionary(uniqueKeysWithValues: series.map { ($0.id, $0) })
+                let visibleSeries = visibleURLs.compactMap { url -> DownloadedSeries? in
+                    guard let id = chapterSeries[url], anchors[id] == url else { return nil }
+                    return seriesByID[id]
+                }
+                let seriesIndices = Dictionary(uniqueKeysWithValues: visibleSeries.enumerated().map { ($0.element.id, $0.offset) })
+                let shown = visibleURLs.count
                 let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
                 let resume = searching ? []
                     : LibraryStore.continueReading(library.comics, keys: library.keys, progress: progress, opened: opened)
@@ -335,7 +367,18 @@ struct LibraryView: View {
                             .font(.anton(18)).foregroundColor(Chika.cream).padding(.top, 8)
                     }
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 28) {
-                        ForEach(group.comics, id: \.self) { url in card(url) }
+                        ForEach(group.comics, id: \.self) { url in
+                            if let id = chapterSeries[url], anchors[id] == url, let index = seriesIndices[id] {
+                                let downloads = visibleSeries[index]
+                                Button { selectedDownload = downloads.id } label: {
+                                    DownloadSeriesCard(group: downloads)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("libraryseries-\(index)")
+                            } else if chapterSeries[url] == nil {
+                                card(url)
+                            }
+                        }
                         // Not among search or Unread only results, where it reads as one of them.
                         if group.series == groups.last?.series && !searching && !unreadOnly {
                             AddTile(importing: library.importing) { pickMode = .importCopies; showPicker = true }

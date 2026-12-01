@@ -183,6 +183,9 @@ struct StoreView: View {
                     .overlay(alignment: .leading) { Chika.ochre.frame(width: 3) }
                 }
                 if searchText.isEmpty {
+                    ForEach(store.personalShelves) { shelf in
+                        StoreShelfSection(shelf: shelf) { EmptyView() }
+                    }
                     if !store.categories.isEmpty { categories }
                     sites
                     ForEach(store.shelves) { shelf in StoreShelfSection(shelf: shelf) { genrePage(shelf.title, shelf: shelf) } }
@@ -284,6 +287,7 @@ struct StoreGrid: View {
 }
 
 struct StoreShelfSection<Destination: View>: View {
+    @EnvironmentObject private var store: StoreModel
     let shelf: StoreShelf
     var site: String? = nil
     @ViewBuilder let seeAll: () -> Destination
@@ -294,12 +298,14 @@ struct StoreShelfSection<Destination: View>: View {
                 Text(shelf.title.uppercased()).font(.anton(22))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                NavigationLink { seeAll() } label: {
-                    Text("See all ›").font(.archivo(12)).foregroundStyle(Chika.ochre)
+                if shelf.id != "continue", shelf.id != "following" {
+                    NavigationLink { seeAll() } label: {
+                        Text("See all ›").font(.archivo(12)).foregroundStyle(Chika.ochre)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("See all \(shelf.title)")
+                    .accessibilityIdentifier("seeAll-\(shelf.id)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("See all \(shelf.title)")
-                .accessibilityIdentifier("seeAll-\(shelf.id)")
             }
             if shelf.id == "featured" {
                 TabView {
@@ -314,7 +320,17 @@ struct StoreShelfSection<Destination: View>: View {
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 16) {
                         ForEach(Array(shelf.items.enumerated()), id: \.element.id) { index, series in
-                            StoreCard(series: series, identifier: "card-\(shelf.id)-\(index)", shelfID: shelf.id, index: index, site: site)
+                            let count = shelf.id == "following" ? store.newChapterCount(series) : 0
+                            let number = shelf.id == "continue" ? store.lastRead(series) : nil
+                            StoreCard(series: series, identifier: "card-\(shelf.id)-\(index)",
+                                      shelfID: shelf.id, index: index,
+                                      subtitle: number.map { "Read Ch \($0.formatted(.number.grouping(.never)))" },
+                                      badge: count > 0 ? "\(count) NEW" : nil, site: site)
+                                .contextMenu {
+                                    if shelf.id == "continue" {
+                                        Button("Remove from Continue reading") { store.removeRecent(series) }
+                                    }
+                                }
                         }
                     }
                     .padding(.bottom, 5)
@@ -331,6 +347,8 @@ struct StoreCard: View {
     var shelfID: String? = nil
     var index = 0
     var featured = false
+    var subtitle: String? = nil
+    var badge: String? = nil
     var site: String? = nil
 
     var body: some View {
@@ -342,7 +360,9 @@ struct StoreCard: View {
                     StoreCover(series: series)
                         .overlay(alignment: .topTrailing) { sitesTag(series).padding(6) }
                         .overlay(alignment: .bottomLeading) {
-                            if shelfID == "popular" {
+                            if let badge {
+                                storeTag(badge, inverse: true).padding(6)
+                            } else if shelfID == "popular" {
                                 Text("\(index + 1)").font(.anton(44))
                                     .foregroundStyle(Chika.ochre)
                                     .shadow(color: .black, radius: 0, x: 3, y: 3)
@@ -354,7 +374,7 @@ struct StoreCard: View {
                     Text(series.title.uppercased()).font(.archivo(12, weight: 800))
                         .lineLimit(2)
                         .padding(.top, 9)
-                    Text(series.subtitle ?? series.genres.first ?? "")
+                    Text(subtitle ?? series.subtitle ?? series.genres.first ?? "")
                         .font(.archivo(9.5)).foregroundStyle(Chika.creamMuted)
                         .lineLimit(1).padding(.top, 2)
                 }
@@ -365,6 +385,7 @@ struct StoreCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(series.title)
+        .accessibilityValue([subtitle, badge].compactMap { $0 }.joined(separator: ", "))
         .accessibilityIdentifier(identifier)
 
     }

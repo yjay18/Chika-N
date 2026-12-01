@@ -42,6 +42,38 @@ struct StoreSourceRef: Codable {
 final class StoreModel: ObservableObject {
     typealias Source = (addon: InstalledAddon, manga: PlayerManga)
 
+    private struct Recent: Codable {
+        let series: StoreSeries
+        let readAt: Date
+    }
+
+    private struct Follow: Codable {
+        let series: StoreSeries
+        let followedAt: Date
+        var site: String
+        var mangaJSON: String
+        var highest: Double?
+        var keys: Set<String> = []
+        var lastCheck: Date?
+        var newCount = 0
+        var revision = UUID()
+    }
+
+    @Published private var recent: [Recent] = []
+    @Published private var following: [Follow] = []
+    private var followCheck: Task<Void, Never>?
+
+    var personalShelves: [StoreShelf] {
+        [
+            StoreShelf(id: "continue", title: "Continue reading", items: recent.map(\.series), listing: nil),
+            StoreShelf(id: "following", title: "Following", items: following.map(\.series), listing: nil)
+        ].compactMap { shelf in
+            let items = shelf.items.filter { allowAdult || !$0.adult }
+            guard !items.isEmpty else { return nil }
+            return StoreShelf(id: shelf.id, title: shelf.title, items: items, listing: nil)
+        }
+    }
+
     @Published private(set) var categories: [StoreCategory] = []
     @Published private(set) var siteRevision = 0
     @Published private(set) var shelves: [StoreShelf] = []
@@ -76,7 +108,119 @@ final class StoreModel: ObservableObject {
     private var searchTask: Task<Void, Never>?
     private var installedRevision: [String] = []
 
-    init(catalog: AddonCatalog) { self.catalog = catalog }
+    init(catalog: AddonCatalog) {
+        self.catalog = catalog
+        recent = load("recent") ?? []
+        following = load("following") ?? []
+    }
+
+    private func load<T: Decodable>(_ name: String) -> T? {
+        guard let data = try? Data(contentsOf: directory.appending(path: "\(name).json")) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+
+    private func save<T: Encodable>(_ value: T, as name: String) {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try JSONEncoder().encode(value).write(to: directory.appending(path: "\(name).json"), options: .atomic)
+        } catch {
+            NSLog("Could not save store %@: %@", name, error.localizedDescription)
+        }
+    }
+
+    func removeRecent(_ series: StoreSeries) {
+        recent.removeAll { $0.series.id == series.id }
+        save(recent, as: "recent")
+    }
+
+    func followedSite(_ series: StoreSeries) -> String? {
+        following.first { $0.series.id == series.id }?.site
+    }
+
+    func newChapterCount(_ series: StoreSeries) -> Int {
+        following.first { $0.series.id == series.id }?.newCount ?? 0
+    }
+
+    func toggleFollow(_ series: StoreSeries, source: Source?, chapters: [PlayerChapter]?) {
+        if let index = following.firstIndex(where: { $0.series.id == series.id }) {
+            following.remove(at: index)
+            save(following, as: "following")
+        } else if let source {
+            following.insert(Follow(series: series, followedAt: Date(), site: source.addon.id,
+                                    mangaJSON: source.manga.string), at: 0)
+            updateFollowSource(series, source: source, chapters: chapters)
+        }
+    }
+
+    func updateFollowSource(_ series: StoreSeries, source: Source, chapters: [PlayerChapter]?) {
+        guard let index = following.firstIndex(where: { $0.series.id == series.id }) else { return }
+        var entry = following[index]
+        if entry.site != source.addon.id || entry.mangaJSON != source.manga.string {
+            entry.site = source.addon.id
+            entry.mangaJSON = source.manga.string
+            entry.highest = nil
+            entry.keys = []
+            entry.lastCheck = nil
+            entry.newCount = 0
+        }
+        if let chapters {
+            let unlocked = chapters.filter { !$0.fields.locked }
+            if let highest = unlocked.compactMap(\.fields.chapter_number).max() {
+                entry.highest = max(entry.highest ?? highest, highest)
+            }
+            entry.keys.formUnion(unlocked.map(\.fields.key))
+            entry.newCount = 0
+            entry.lastCheck = Date()
+        }
+        entry.revision = UUID()
+        following[index] = entry
+        save(following, as: "following")
+    }
+
+    private func checkFollowing(force: Bool) {
+        if followCheck != nil, !force { return }
+        let previous = followCheck
+        previous?.cancel()
+        followCheck = Task {
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { followCheck = nil } }
+            let cutoff = Date().addingTimeInterval(-3600)
+            let pending = following.filter { force || ($0.lastCheck ?? .distantPast) <= cutoff }
+            for start in stride(from: 0, to: pending.count, by: 2) {
+                guard !Task.isCancelled else { return }
+                await withTaskGroup(of: (UUID, [PlayerChapter]?).self) { group in
+                    for entry in pending[start..<min(start + 2, pending.count)] {
+                        guard let addon = catalog.installed.first(where: { $0.id == entry.site }),
+                              let manga = try? PlayerManga(Data(entry.mangaJSON.utf8)) else { continue }
+                        let client = catalog.client(for: addon)
+                        group.addTask {
+                            let chapters: [PlayerChapter]? = try? await client.manga(manga).children("chapters")
+                            return (entry.revision, chapters)
+                        }
+                    }
+                    for await (revision, chapters) in group {
+                        guard !Task.isCancelled else { return }
+                        guard let index = following.firstIndex(where: { $0.revision == revision }) else { continue }
+                        var entry = following[index]
+                        entry.lastCheck = Date()
+                        if let chapters {
+                            let newKeys = chapters.filter { chapter in
+                                guard !chapter.fields.locked else { return false }
+                                if let number = chapter.fields.chapter_number, let highest = entry.highest {
+                                    return number > highest
+                                }
+                                return !entry.keys.contains(chapter.fields.key)
+                            }.map(\.fields.key)
+                            entry.newCount = Set(newKeys).count
+                        }
+                        following[index] = entry
+                        save(following, as: "following")
+                    }
+                }
+            }
+        }
+    }
 
     func refreshAfterSettingsChange(_ id: String) async {
         guard catalog.settingsModified(id) > (snapshots[id]?["at"] as? Double ?? 0) else { return }
@@ -84,6 +228,7 @@ final class StoreModel: ObservableObject {
     }
 
     func refresh(force: Bool = false) async {
+        checkFollowing(force: force)
         let installed = catalog.installed
         let revision = installed.map { "\($0.id):\($0.entry.version):\(catalog.settingsModified($0.id))" }
         if !force, revision == installedRevision, let refreshTask {
@@ -165,10 +310,17 @@ final class StoreModel: ObservableObject {
     /// The sites the store already saw this series on.
     func knownSources(for series: StoreSeries) -> [Source] {
         let installed = catalog.installed
-        return series.sources.compactMap { ref -> Source? in
+        var sources = series.sources.compactMap { ref -> Source? in
             guard let addon = installed.first(where: { $0.id == ref.site }), let manga = ref.manga else { return nil }
             return (addon, manga)
         }
+        if let entry = following.first(where: { $0.series.id == series.id }),
+           let addon = installed.first(where: { $0.id == entry.site }),
+           let manga = try? PlayerManga(Data(entry.mangaJSON.utf8)) {
+            sources.removeAll { $0.addon.id == addon.id }
+            sources.insert((addon, manga), at: 0)
+        }
+        return sources
     }
 
     /// Searches the other installed sites for the series' names (the first, then the second).
@@ -211,6 +363,10 @@ final class StoreModel: ObservableObject {
         var chapters = defaults.dictionary(forKey: "chika.store.lastRead") ?? [:]
         chapters[series.id] = chapter
         defaults.set(chapters, forKey: "chika.store.lastRead")
+        recent.removeAll { $0.series.id == series.id }
+        recent.insert(Recent(series: series, readAt: Date()), at: 0)
+        recent = Array(recent.prefix(50))
+        save(recent, as: "recent")
     }
 
     func installStarter() async throws {

@@ -6,9 +6,11 @@ import UIKit
 struct MacLibraryView: View {
     @EnvironmentObject private var settings: ChikaSettings
     @StateObject private var library = LibraryStore()
-    @State private var path: [URL] = []
+    @State private var path = NavigationPath()
     @State private var showPicker = false
     @State private var showSettings = false
+    @EnvironmentObject private var addons: AddonStore
+    @ObservedObject private var downloads = DownloadRecords.shared
     @State private var pendingDelete: URL?
     @State private var progress: [String: Progress] = [:]
     @State private var defaultRTL = ReadingPrefs.defaultRightToLeft
@@ -31,6 +33,13 @@ struct MacLibraryView: View {
                 }
             }
             .navigationBarHidden(true)
+            .navigationDestination(for: String.self) { id in
+                DownloadSeriesShelf(group: downloadedSeries.first { $0.id == id }, open: { url in
+                    path.append(url)
+                }, delete: library.delete)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.visible, for: .navigationBar)
+            }
             .navigationDestination(for: URL.self) { url in
                 ReaderView(comicURL: url)
                     .environmentObject(settings)
@@ -150,8 +159,16 @@ struct MacLibraryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var downloadedSeries: [DownloadedSeries] {
+        DownloadedSeries.grouped(downloads.all, comics: library.comics,
+                                 resolve: { addons.libraryURL(for: $0, in: library) },
+                                 progress: { progress[$0.lastPathComponent] })
+    }
+
     private var comicGrid: some View {
-        ScrollView {
+        let series = downloadedSeries
+        let downloadedURLs = Set(series.flatMap { $0.chapters.map(\.url) })
+        return ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 HStack {
                     KickerText("Your Library", size: 13, color: Chika.ochre)
@@ -160,7 +177,12 @@ struct MacLibraryView: View {
                         .font(.archivo(13)).foregroundColor(Chika.creamMuted)
                 }
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 28) {
-                    ForEach(library.comics, id: \.self) { url in
+                    ForEach(Array(series.enumerated()), id: \.element.id) { index, group in
+                        NavigationLink(value: group.id) { DownloadSeriesCard(group: group) }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("libraryseries-\(index)")
+                    }
+                    ForEach(library.comics.filter { !downloadedURLs.contains($0) }, id: \.self) { url in
                         NavigationLink(value: url) {
                             ComicCard(url: url, progress: progress[url.lastPathComponent])
                         }
