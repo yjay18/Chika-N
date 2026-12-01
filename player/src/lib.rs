@@ -6,6 +6,7 @@ mod host;
 mod imports;
 mod libs;
 mod package;
+mod settings;
 mod wire;
 
 use aidoku::HomePartialResult;
@@ -21,6 +22,7 @@ use wasmi::{Engine, ExternType, Instance, Linker, Module, Store, Val, WasmParams
 
 pub struct Source {
     info: SourceInfo,
+    settings: serde_json::Value,
     exports: Vec<String>,
     instance: Instance,
     store: Store<HostState>,
@@ -28,7 +30,19 @@ pub struct Source {
 
 impl Source {
     pub fn load(aix_bytes: impl AsRef<[u8]>) -> Result<Self> {
-        let (wasm, info, defaults) = package::load(aix_bytes.as_ref())?;
+        Self::load_with_settings(aix_bytes.as_ref(), Default::default())
+    }
+
+    fn load_with_settings(
+        bytes: &[u8],
+        values: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Self> {
+        let (wasm, info, mut defaults, settings) = package::load(bytes)?;
+        for (key, value) in values {
+            if let Some(item) = settings::find(&settings, &key) {
+                settings::apply(&mut defaults, item, &key, value)?;
+            }
+        }
         let engine = Engine::default();
         let module = Module::new(&engine, &wasm[..]).context("Reading add-on WebAssembly")?;
         let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
@@ -104,6 +118,7 @@ impl Source {
             .context("Starting add-on")?;
         Ok(Self {
             info,
+            settings,
             exports,
             instance,
             store,

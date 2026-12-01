@@ -93,7 +93,7 @@ impl SourceListEntry {
     }
 }
 
-pub(crate) fn load(bytes: &[u8]) -> Result<(Vec<u8>, SourceInfo, UserDefaults)> {
+pub(crate) fn load(bytes: &[u8]) -> Result<(Vec<u8>, SourceInfo, UserDefaults, Value)> {
     let mut zip = ZipArchive::new(Cursor::new(bytes)).context("Opening AIX package")?;
     fn read(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str, limit: u64) -> Result<Vec<u8>> {
         let file = zip.by_name(name)?;
@@ -150,7 +150,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<(Vec<u8>, SourceInfo, UserDefaults)> 
         result => serde_json::from_slice(&result?).context("Reading settings.json")?,
     };
     let defaults = seed(&settings, &info.languages);
-    Ok((wasm, info, defaults))
+    Ok((wasm, info, defaults, settings))
 }
 
 fn seed(settings: &Value, languages: &[String]) -> UserDefaults {
@@ -163,24 +163,8 @@ fn seed(settings: &Value, languages: &[String]) -> UserDefaults {
             let (Some(key), Some(value)) = (item["key"].as_str(), item.get("default")) else {
                 continue;
             };
-            let value = match value {
-                Value::Bool(value) => DefaultValue::Bool(*value),
-                Value::String(value) => DefaultValue::String(value.clone()),
-                Value::Array(_) => match serde_json::from_value(value.clone()) {
-                    Ok(values) => DefaultValue::StringArray(values),
-                    Err(_) => continue,
-                },
-                Value::Number(value) => {
-                    if let Some(value) = value.as_i64().and_then(|v| i32::try_from(v).ok()) {
-                        DefaultValue::Int(value)
-                    } else if let Some(value) = value.as_f64() {
-                        DefaultValue::Float(value as f32)
-                    } else {
-                        continue;
-                    }
-                }
-                Value::Null => DefaultValue::Null,
-                Value::Object(_) => continue,
+            let Ok(value) = default_value(value.clone()) else {
+                continue;
             };
             defaults.set(key.to_owned(), value);
         }
@@ -223,4 +207,18 @@ mod tests {
             matches!(defaults.get("languages"), Some(DefaultValue::StringArray(s)) if s == &["en"])
         );
     }
+}
+
+pub(crate) fn default_value(value: Value) -> Result<DefaultValue> {
+    Ok(match value {
+        Value::Bool(value) => DefaultValue::Bool(value),
+        Value::String(value) => DefaultValue::String(value),
+        Value::Array(_) => DefaultValue::StringArray(serde_json::from_value(value)?),
+        Value::Number(value) => match value.as_i64().and_then(|v| i32::try_from(v).ok()) {
+            Some(value) => DefaultValue::Int(value),
+            None => DefaultValue::Float(value.as_f64().context("Invalid number")? as f32),
+        },
+        Value::Null => DefaultValue::Null,
+        Value::Object(_) => anyhow::bail!("Expected a scalar or string array"),
+    })
 }

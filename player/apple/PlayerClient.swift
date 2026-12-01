@@ -64,10 +64,14 @@ struct PlayerPage {
 final class PlayerClient: @unchecked Sendable {
     private let queue = DispatchQueue(label: "chika.addon", qos: .userInitiated)
     private let path: URL
+    private let settingsPath: URL?
     private var handle: OpaquePointer?
     let covers = NSCache<NSString, NSData>()
 
-    init(path: URL) { self.path = path }
+    init(path: URL, settingsPath: URL? = nil) {
+        self.path = path
+        self.settingsPath = settingsPath
+    }
     deinit { chika_source_free(handle) }
 
     private func perform<T>(_ work: @escaping (OpaquePointer) throws -> T) async throws -> T {
@@ -75,7 +79,9 @@ final class PlayerClient: @unchecked Sendable {
             queue.async {
                 continuation.resume(with: Result {
                     if self.handle == nil {
-                        self.handle = try Self.checked { chika_source_open(self.path.path, $0) }
+                        let saved = try self.savedSettings()
+                        let values = try Self.json(saved)
+                        self.handle = try Self.checked { chika_source_open_with_settings(self.path.path, values, $0) }
                     }
                     guard let handle = self.handle else { throw PlayerError(message: "Add-on could not open.") }
                     return try work(handle)
@@ -97,6 +103,84 @@ final class PlayerClient: @unchecked Sendable {
         let result = try checked(call)
         defer { chika_string_free(result) }
         return String(cString: result)
+    }
+
+    private static func json(_ value: Any) throws -> String {
+        String(decoding: try JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]), as: UTF8.self)
+    }
+
+    private func savedSettings() throws -> [String: Any] {
+        guard let settingsPath, FileManager.default.fileExists(atPath: settingsPath.path) else { return [:] }
+        let data = try Data(contentsOf: settingsPath)
+        guard let values = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw PlayerError(message: "Invalid saved add-on settings.")
+        }
+        return values
+    }
+
+    // Called on the same queue as native requests and settings mutations.
+    private func persist(_ values: [String: Any]) throws {
+        guard let settingsPath else { throw PlayerError(message: "Add-on settings storage is unavailable.") }
+        do {
+            try FileManager.default.createDirectory(at: settingsPath.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try Data(Self.json(values).utf8).write(to: settingsPath, options: .atomic)
+            covers.removeAllObjects()
+        } catch {
+            chika_source_free(handle)
+            handle = nil
+            throw error
+        }
+    }
+
+    func settings() async throws -> [[String: Any]] {
+        try await perform { handle in
+            let json = try Self.string { chika_source_settings(handle, $0) }
+            return try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]] ?? []
+        }
+    }
+
+    func setSetting(_ key: String, value: Any) async throws {
+        try await perform { handle in
+            var values = try self.savedSettings()
+            let json = try Self.json(value)
+            _ = try Self.string { chika_source_set_setting(handle, key, json, $0) }
+            values[key] = value
+            try self.persist(values)
+        }
+    }
+
+    func notifySetting(_ notification: String) async throws {
+        try await perform { handle in
+            let values = try self.savedSettings()
+            _ = try Self.string { chika_source_notify(handle, notification, $0) }
+            try self.persist(values)
+        }
+    }
+
+    func webLogin(_ key: String, cookies: [String: String]) async throws -> Bool {
+        try await perform { handle in
+            var values = try self.savedSettings()
+            let json = try Self.json(cookies)
+            let accepted = try Self.string { chika_source_web_login(handle, key, json, $0) } == "true"
+            if accepted {
+                values[key] = cookies
+                try self.persist(values)
+            }
+            return accepted
+        }
+    }
+
+    func basicLogin(_ key: String, username: String, password: String) async throws -> Bool {
+        try await perform { handle in
+            var values = try self.savedSettings()
+            let json = try Self.string { chika_source_basic_login(handle, key, username, password, $0) }
+            guard json != "null" else { return false }
+            values[key] = try JSONSerialization.jsonObject(with: Data(json.utf8))
+            try self.persist(values)
+            return true
+        }
     }
 
     func info() async throws -> Data {

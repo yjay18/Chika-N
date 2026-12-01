@@ -96,14 +96,28 @@ pub extern "C" fn chika_source_open(
     path: *const c_char,
     error: *mut *mut c_char,
 ) -> *mut ChikaSource {
+    chika_source_open_with_settings(path, ptr::null(), error)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chika_source_open_with_settings(
+    path: *const c_char,
+    values: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut ChikaSource {
     boundary(error, || {
         let path = input(path)?;
+        let values = if values.is_null() {
+            Default::default()
+        } else {
+            serde_json::from_str(&input(values)?)?
+        };
         let (jobs, queue) = mpsc::channel::<Job>();
         let (ready, result) = mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("chika-source".into())
-            .spawn(
-                move || match guarded(|| Source::load(std::fs::read(path)?)) {
+            .spawn(move || {
+                match guarded(|| Source::load_with_settings(&std::fs::read(path)?, values)) {
                     Ok(mut source) => {
                         if ready.send(Ok(())).is_ok() {
                             for job in queue {
@@ -114,8 +128,8 @@ pub extern "C" fn chika_source_open(
                     Err(error) => {
                         let _ = ready.send(Err(error));
                     }
-                },
-            )?;
+                }
+            })?;
         result.recv()??;
         Ok(Box::into_raw(Box::new(ChikaSource(jobs))))
     })
@@ -270,6 +284,80 @@ pub extern "C" fn chika_string_free(value: *mut c_char) {
             unsafe { drop(CString::from_raw(value)) };
         }
     });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chika_source_settings(
+    source: *mut ChikaSource,
+    error: *mut *mut c_char,
+) -> *mut c_char {
+    boundary(error, || {
+        string(json(call(source, move |source| Ok(source.settings()))?)?)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chika_source_set_setting(
+    source: *mut ChikaSource,
+    key: *const c_char,
+    value: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut c_char {
+    boundary(error, || {
+        let key = input(key)?;
+        let value = input(value)?;
+        string(json(call(source, move |source| {
+            source.set_setting(&key, serde_json::from_str(&value)?)
+        })?)?)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chika_source_notify(
+    source: *mut ChikaSource,
+    notification: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut c_char {
+    boundary(error, || {
+        let notification = input(notification)?;
+        string(json(call(source, move |source| {
+            source.notify_setting(&notification)
+        })?)?)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chika_source_web_login(
+    source: *mut ChikaSource,
+    key: *const c_char,
+    cookies: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut c_char {
+    boundary(error, || {
+        let key = input(key)?;
+        let cookies = input(cookies)?;
+        string(json(call(source, move |source| {
+            source.web_login(&key, serde_json::from_str(&cookies)?)
+        })?)?)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chika_source_basic_login(
+    source: *mut ChikaSource,
+    key: *const c_char,
+    username: *const c_char,
+    password: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut c_char {
+    boundary(error, || {
+        let key = input(key)?;
+        let username = input(username)?;
+        let password = input(password)?;
+        string(json(call(source, move |source| {
+            source.basic_login(&key, &username, &password)
+        })?)?)
+    })
 }
 
 #[cfg(test)]

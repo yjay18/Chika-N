@@ -78,9 +78,14 @@ final class StoreModel: ObservableObject {
 
     init(catalog: AddonCatalog) { self.catalog = catalog }
 
+    func refreshAfterSettingsChange(_ id: String) async {
+        guard catalog.settingsModified(id) > (snapshots[id]?["at"] as? Double ?? 0) else { return }
+        await refresh()
+    }
+
     func refresh(force: Bool = false) async {
         let installed = catalog.installed
-        let revision = installed.map { "\($0.id):\($0.entry.version)" }
+        let revision = installed.map { "\($0.id):\($0.entry.version):\(catalog.settingsModified($0.id))" }
         if !force, revision == installedRevision, let refreshTask {
             await refreshTask.value
             return
@@ -225,7 +230,9 @@ final class StoreModel: ObservableObject {
     private func fetchSnapshots(_ installed: [InstalledAddon], force: Bool,
                                 signal: AsyncStream<Void>.Continuation) async {
         let cutoff = Date().timeIntervalSince1970 - 6 * 60 * 60
-        let stale = installed.filter { force || (snapshots[$0.id]?["at"] as? Double ?? 0) < cutoff }
+        let stale = installed.filter {
+            force || (snapshots[$0.id]?["at"] as? Double ?? 0) < max(cutoff, catalog.settingsModified($0.id))
+        }
         for batch in stride(from: 0, to: stale.count, by: 3) {
             guard !Task.isCancelled else { return }
             await withTaskGroup(of: (String, Data?).self) { group in
@@ -248,6 +255,7 @@ final class StoreModel: ObservableObject {
     }
 
     nonisolated private static func snapshot(_ client: PlayerClient) async throws -> Data {
+        let started = Date().timeIntervalSince1970
         struct Info: Decodable { let exports: [String]? }
         let info = try await client.info()
         var snapshot: [String: Any] = ["home": NSNull(), "lists": []]
@@ -265,7 +273,7 @@ final class StoreModel: ObservableObject {
             snapshot["lists"] = [["title": title ?? "Popular", "entries": objects(page.entries.map(\.json)),
                                    "listing": listingObject]]
         }
-        snapshot["at"] = Date().timeIntervalSince1970
+        snapshot["at"] = started
         return try JSONSerialization.data(withJSONObject: snapshot)
     }
 

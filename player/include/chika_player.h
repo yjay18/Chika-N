@@ -26,6 +26,16 @@ typedef struct ChikaSource ChikaSource;
 // Failure returns NULL and sets *error when error is supplied.
 // Keep the handle alive until all calls finish. Progress callbacks must not reenter the handle.
 ChikaSource *chika_source_open(const char *aix_path, char **error);
+/* Open with a JSON object of saved overrides, applied before start. NULL means no overrides. */
+ChikaSource *chika_source_open_with_settings(const char *path, const char *values, char **error);
+/* JSON results: settings array, null on successful set/notify, boolean for web login,
+   session object or null (rejected) for basic login. Cookie input is a string-to-string object.
+   Free returned strings with chika_string_free. */
+char *chika_source_settings(ChikaSource *source, char **error);
+char *chika_source_set_setting(ChikaSource *source, const char *key, const char *value, char **error);
+char *chika_source_notify(ChikaSource *source, const char *notification, char **error);
+char *chika_source_web_login(ChikaSource *source, const char *key, const char *cookies, char **error);
+char *chika_source_basic_login(ChikaSource *source, const char *key, const char *username, const char *password, char **error);
 void chika_source_free(ChikaSource *source);
 char *chika_source_info(ChikaSource *s, char **error);
 char *chika_source_search(ChikaSource *s, const char *query, int32_t page, char **error);

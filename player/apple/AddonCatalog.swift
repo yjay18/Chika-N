@@ -85,9 +85,18 @@ class AddonCatalog: ObservableObject {
 
     private func package(_ id: String) -> URL { directory.appending(path: "\(id).aix") }
 
+    private func settingsFile(_ id: String) -> URL {
+        directory.deletingLastPathComponent().appending(path: "settings").appending(path: "\(id).json")
+    }
+
+    func settingsModified(_ id: String) -> Double {
+        let values = try? settingsFile(id).resourceValues(forKeys: [.contentModificationDateKey])
+        return values?.contentModificationDate?.timeIntervalSince1970 ?? 0
+    }
+
     func client(for addon: InstalledAddon) -> PlayerClient {
         if let client = clients[addon.id] { return client }
-        let client = PlayerClient(path: package(addon.id))
+        let client = PlayerClient(path: package(addon.id), settingsPath: settingsFile(addon.id))
         clients[addon.id] = client
         return client
     }
@@ -132,14 +141,22 @@ class AddonCatalog: ObservableObject {
         let next = installed.filter { $0.id != addon.id }
         try JSONEncoder().encode(next).write(to: index, options: .atomic)
         let destination = package(addon.id)
+        let settings = settingsFile(addon.id)
+        let backup = settings.deletingLastPathComponent().appending(path: UUID().uuidString)
+        let hasSettings = FileManager.default.fileExists(atPath: settings.path)
         do {
+            if hasSettings { try FileManager.default.moveItem(at: settings, to: backup) }
             if FileManager.default.fileExists(atPath: destination.path) {
                 try FileManager.default.removeItem(at: destination)
             }
         } catch {
+            if FileManager.default.fileExists(atPath: backup.path) {
+                try FileManager.default.moveItem(at: backup, to: settings)
+            }
             try JSONEncoder().encode(installed).write(to: index, options: .atomic)
             throw error
         }
+        if hasSettings { try? FileManager.default.removeItem(at: backup) }
         clients[addon.id] = nil
         installed = next
     }

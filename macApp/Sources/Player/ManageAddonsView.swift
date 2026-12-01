@@ -121,6 +121,11 @@ struct ManageAddonsView: View {
             Text(update ? "v\(installed?.entry.version ?? 0) → v\(entry.version)" : "v\(entry.version)")
                 .font(.archivo(12)).foregroundStyle(Chika.creamMuted)
             if addons.busy.contains(entry.id) { ProgressView().controlSize(.small) }
+            if let installed {
+                AddonSettingsButton(addon: installed, client: addons.client(for: installed))
+                    .id("\(installed.id):\(installed.entry.version)")
+                    .disabled(addons.busy.contains(entry.id))
+            }
             Button(label) {
                 error = nil
                 Task {
